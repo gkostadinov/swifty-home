@@ -724,6 +724,29 @@ pub static CATALOG: &[ActionDef] = &[
         expect: None,
     },
     ActionDef {
+        id: "display.pair",
+        aliases: &[],
+        label: "Pair a wall display",
+        tier: Tier::Critical,
+        targets: Targets::NewCredential,
+        params: &[ParamDef {
+            name: "name",
+            kind: ParamKind::Label { max_len: 64 },
+            required: false,
+            help: "A name for the display. Without one, the display names itself.",
+        }],
+        description: "Makes a pairing code that a wall display trades for its own long-lived token.",
+        consequences: &[
+            "Whoever enters the code within 10 minutes gets a display that acts as a family member until you revoke it.",
+            "A display can confirm what family can confirm, and never runs an action that needs a passkey.",
+        ],
+        // Local, and each code stands on its own.
+        idempotent: true,
+        confirm_timeout_ms: 8_000,
+        executor: Executor::DisplayPair,
+        expect: None,
+    },
+    ActionDef {
         id: "console.open",
         aliases: &[],
         label: "Open a VM console",

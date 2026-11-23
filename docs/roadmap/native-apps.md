@@ -31,3 +31,27 @@ change when they come. Back to the [roadmap](../roadmap.md).
    does.
 
 Until then, a desktop shell can wrap the web app as it is.
+
+## Built since: wall displays
+
+A wall display (a screen that can only make plain HTTPS requests) pairs today, with
+a simpler credential than the one planned above: `display.pair` (critical) makes a
+one-time code, `POST /api/v1/auth/display/exchange` trades it for a long-lived bearer
+token, and the owner revokes it beside the passkeys. See
+[Wall displays](../api/README.md#wall-displays) and [Security](../security.md#wall-displays).
+
+It differs from the plan on purpose, because such a display has no secure hardware
+and nobody stands at it to sign in:
+
+- **A long-lived token instead of a key and ten-minute tokens.** The display cannot
+  keep a P-256 key in secure hardware, so a signed challenge would protect nothing
+  a stored token does not. Revoking stops it at once.
+- **A code instead of a QR code.** The display types or receives eight characters.
+- **No tier 3 at all, rather than a browser step-up.** A display has no system
+  browser for a passkey, so it never runs a critical action.
+- **Its own family-role person and a fixed set of routes**, rather than the person
+  who paired it.
+
+The bearer rules of step 4 are the ones built: bearer-only requests skip `Origin`,
+and a request with both a cookie and a bearer token is refused. Phone and desktop
+apps still follow the plan above.

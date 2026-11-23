@@ -72,7 +72,7 @@ async fn meta_says_what_the_hub_is_to_anyone() {
             "plugin_api": swifty_plugin_api::API_VERSION,
             "live": true,
             "needs_owner": true,
-            "auth": ["passkey"],
+            "auth": ["passkey", "display"],
             "events": ["sse"],
         })
     );

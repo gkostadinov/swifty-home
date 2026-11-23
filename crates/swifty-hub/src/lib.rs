@@ -19,6 +19,7 @@ pub mod clock;
 pub mod config;
 pub mod console;
 pub mod crypto;
+pub mod displays;
 pub mod domains;
 pub mod energy;
 pub mod error;

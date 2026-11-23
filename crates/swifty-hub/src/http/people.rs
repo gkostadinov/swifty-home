@@ -51,6 +51,10 @@ pub struct Me {
     pub preferences: Value,
     /// Whether Swifty, the assistant, is set up on this hub.
     pub assistant: bool,
+    /// How this request showed who it is: `cookie` for a passkey session, `display`
+    /// for a paired wall display's token. A display's session has `expires_at` and
+    /// `idle_expires_at` 0: it does not expire on its own.
+    pub via: &'static str,
 }
 
 /// A person's preferences after a change.
@@ -77,7 +81,8 @@ pub struct Cancelled {
 #[utoipa::path(get, path = "/me", tag = "people", security(("session" = [])), responses((status = 200, body = Me)))]
 async fn me(State(app): State<App>, Authed(principal): Authed) -> Result<Json<Me>, ApiError> {
     let preferences = app.store.with(|conn| users::preferences(conn, &principal.person.user_id))?;
-    Ok(Json(Me { session: principal.session, preferences, assistant: app.assistant.is_some() }))
+    let via = principal.via.name();
+    Ok(Json(Me { session: principal.session, preferences, assistant: app.assistant.is_some(), via }))
 }
 
 /// Sets this person's favourites, in order: devices they may see, and scenes.

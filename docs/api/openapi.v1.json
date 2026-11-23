@@ -1452,6 +1452,132 @@
         ],
         "type": "object"
       },
+      "DisplayList": {
+        "description": "Every display, revoked ones included.",
+        "properties": {
+          "displays": {
+            "items": {
+              "$ref": "#/components/schemas/DisplayView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "displays"
+        ],
+        "type": "object"
+      },
+      "DisplayPaired": {
+        "description": "A display that was just paired, and its token. The token is shown only here.",
+        "properties": {
+          "display": {
+            "$ref": "#/components/schemas/DisplayView"
+          },
+          "token": {
+            "description": "Send it as `Authorization: Bearer <token>`. It starts with `swd_`.",
+            "type": "string"
+          },
+          "token_type": {
+            "description": "Always `Bearer`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "token_type",
+          "display"
+        ],
+        "type": "object"
+      },
+      "DisplayPairing": {
+        "description": "What `display.pair` gives back in its run, as `display_pairing`.",
+        "properties": {
+          "code": {
+            "description": "Eight characters as `ABCD-EFGH`. Case, the dash and spaces do not matter.",
+            "type": "string"
+          },
+          "exchange": {
+            "description": "Where the display sends it: `/api/v1/auth/display/exchange`.",
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "When the code stops working, ten minutes after it was made.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "description": "The name the owner gave, if any.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "expires_at",
+          "exchange"
+        ],
+        "type": "object"
+      },
+      "DisplayRevoked": {
+        "description": "`{\"revoked\": true}`.",
+        "properties": {
+          "revoked": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "revoked"
+        ],
+        "type": "object"
+      },
+      "DisplayView": {
+        "description": "A paired display, as the owner's list shows it. Never the token.",
+        "properties": {
+          "created_at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "created_by": {
+            "description": "Who paired it.",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_used_at": {
+            "description": "Within a minute.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "revoked_at": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "user_id": {
+            "description": "The person id it acts as: its own, with the family role.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "user_id",
+          "created_at",
+          "created_by"
+        ],
+        "type": "object"
+      },
       "Ended": {
         "description": "`{\"ended\": true}`.",
         "properties": {
@@ -1650,6 +1776,26 @@
         },
         "required": [
           "error"
+        ],
+        "type": "object"
+      },
+      "ExchangeBody": {
+        "additionalProperties": false,
+        "description": "A pairing code, and a name the display gives itself.",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "description": "Used only when the owner gave none when pairing. 1 to 64 characters, one line.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "code"
         ],
         "type": "object"
       },
@@ -2606,12 +2752,17 @@
           },
           "session": {
             "$ref": "#/components/schemas/Session"
+          },
+          "via": {
+            "description": "How this request showed who it is: `cookie` for a passkey session, `display`\nfor a paired wall display's token. A display's session has `expires_at` and\n`idle_expires_at` 0: it does not expire on its own.",
+            "type": "string"
           }
         },
         "required": [
           "session",
           "preferences",
-          "assistant"
+          "assistant",
+          "via"
         ],
         "type": "object"
       },
@@ -2737,7 +2888,7 @@
             "description": "The API's version: a client of v1 works with any `minor`."
           },
           "auth": {
-            "description": "How a person signs in: `passkey`.",
+            "description": "How a client signs in: `passkey` for a person, `display` for a paired wall\ndisplay's bearer token.",
             "items": {
               "type": "string"
             },
@@ -4623,6 +4774,17 @@
               "null"
             ]
           },
+          "display_pairing": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DisplayPairing",
+                "description": "For `display.pair`: the pairing code and when it stops working. Shown once and never stored."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "duplicate": {
             "type": "boolean"
           },
@@ -6364,6 +6526,11 @@
       }
     },
     "securitySchemes": {
+      "display": {
+        "description": "A paired wall display's token (`POST /api/v1/auth/display/exchange`), as `Authorization: Bearer swd_...`. It acts as a family member, reaches only the operations that list this scheme (anything else is `403 display_not_allowed`), never runs a critical action, and needs no `Origin`. A request with both the session cookie and a bearer token is `400 two_credentials`.",
+        "scheme": "bearer",
+        "type": "http"
+      },
       "session": {
         "description": "The session a passkey sign-in sets (`POST /api/v1/auth/login/finish`). An operation that asks for the scope `owner` is refused to anyone else with `403 owner_only`.",
         "in": "cookie",
@@ -6373,13 +6540,13 @@
     }
   },
   "info": {
-    "description": "API v1 of a Swifty Home hub. Everything is under `/api/v1`; JSON in and out; times are milliseconds since the epoch; ids are opaque strings. Requests are strict (an unknown field is refused), responses may grow (ignore what you do not know). Every response carries `X-Swifty-Api: 1`. Signing in is with a passkey, which sets the session cookie. `docs/api/README.md` in the repository explains the rules and walks through the three ways an action runs: direct, confirm, and step-up.",
+    "description": "API v1 of a Swifty Home hub. Everything is under `/api/v1`; JSON in and out; times are milliseconds since the epoch; ids are opaque strings. Requests are strict (an unknown field is refused), responses may grow (ignore what you do not know). Every response carries `X-Swifty-Api: 1`. Signing in is with a passkey, which sets the session cookie; a paired wall display sends a bearer token instead, to the operations that list the `display` scheme. `docs/api/README.md` in the repository explains the rules and walks through the three ways an action runs: direct, confirm, and step-up.",
     "license": {
       "identifier": "Apache-2.0",
       "name": "Apache-2.0"
     },
     "title": "Swifty Home API",
-    "version": "1.0"
+    "version": "1.1"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -6444,6 +6611,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "display": []
           }
         ],
         "summary": "Confirms a prepared action, which runs it.",
@@ -6513,6 +6683,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "display": []
           }
         ],
         "summary": "Runs an action whose flow is `direct`.",
@@ -6566,6 +6739,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "display": []
           }
         ],
         "summary": "Prepares an action whose flow is `prepare_confirm` or `prepare_step_up`.",
@@ -6651,6 +6827,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "display": []
           }
         ],
         "summary": "One run.",
@@ -7045,6 +7224,78 @@
         ]
       }
     },
+    "/api/v1/auth/display/exchange": {
+      "post": {
+        "description": "Open to anyone who holds a code that `display.pair` made in the last ten minutes.\nA display sends no `Origin`, and none is needed here; a browser on another\norigin is refused. The hub answers at most ten of these a minute, right or wrong\n(`429 too_many_attempts`). A refusal and the pairing are audited.",
+        "operationId": "exchange",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExchangeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisplayPaired"
+                }
+              }
+            },
+            "headers": {
+              "X-Swifty-Api": {
+                "$ref": "#/components/headers/X-Swifty-Api"
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`invalid_code`: no such code, or it was used or has expired.",
+            "headers": {
+              "X-Swifty-Api": {
+                "$ref": "#/components/headers/X-Swifty-Api"
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidBody"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`too_many_attempts`: more than ten exchanges in the last minute.",
+            "headers": {
+              "X-Swifty-Api": {
+                "$ref": "#/components/headers/X-Swifty-Api"
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Trades a pairing code for a display's token, once.",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/api/v1/auth/enroll/finish": {
       "post": {
         "operationId": "enroll_finish",
@@ -7422,6 +7673,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "display": []
           }
         ],
         "summary": "The actions this person may run.",
@@ -7514,6 +7768,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "display": []
           }
         ],
         "summary": "Every active device this person may see, in target order, with what the index\nsays each one is.",
@@ -7808,6 +8065,115 @@
         "summary": "Replaces a device's notes.",
         "tags": [
           "devices"
+        ]
+      }
+    },
+    "/api/v1/displays": {
+      "get": {
+        "operationId": "displays_list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisplayList"
+                }
+              }
+            },
+            "headers": {
+              "X-Swifty-Api": {
+                "$ref": "#/components/headers/X-Swifty-Api"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NotSignedIn"
+          },
+          "403": {
+            "$ref": "#/components/responses/OwnerOnly"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "session": [
+              "owner"
+            ]
+          }
+        ],
+        "summary": "Every paired display, revoked ones included. Never a token.",
+        "tags": [
+          "displays"
+        ]
+      }
+    },
+    "/api/v1/displays/{id}": {
+      "delete": {
+        "description": "Revoking only takes access away, so it needs the owner's session and no passkey,\nas ending a session does. Audited with the display's name.",
+        "operationId": "display_revoke",
+        "parameters": [
+          {
+            "description": "The display's id.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisplayRevoked"
+                }
+              }
+            },
+            "headers": {
+              "X-Swifty-Api": {
+                "$ref": "#/components/headers/X-Swifty-Api"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NotSignedIn"
+          },
+          "403": {
+            "$ref": "#/components/responses/OwnerOnlyOrWrongOrigin"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`unknown_display`: no such display that is not already revoked.",
+            "headers": {
+              "X-Swifty-Api": {
+                "$ref": "#/components/headers/X-Swifty-Api"
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "session": [
+              "owner"
+            ]
+          }
+        ],
+        "summary": "Revokes a display: its token stops working at once.",
+        "tags": [
+          "displays"
         ]
       }
     },
@@ -9046,6 +9412,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "display": []
           }
         ],
         "summary": "Who is signed in, and what they keep.",
@@ -9677,6 +10046,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "display": []
           }
         ],
         "summary": "The rooms, in their order, with their devices and scenes.",
@@ -10126,6 +10498,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "display": []
           }
         ],
         "summary": "Every house scene, in the order they are listed.",
@@ -10560,6 +10935,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "display": []
           }
         ],
         "summary": "The state of every active device this person may see, read now.",
@@ -10608,6 +10986,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "display": []
           }
         ],
         "summary": "The state of one device, read now.",
@@ -10747,6 +11128,10 @@
     {
       "description": "The passkeys. Owner only.",
       "name": "passkeys"
+    },
+    {
+      "description": "The paired wall displays. Owner only.",
+      "name": "displays"
     },
     {
       "description": "The catalog, running actions in their three flows, and the runs.",

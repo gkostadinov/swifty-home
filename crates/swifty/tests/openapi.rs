@@ -184,6 +184,7 @@ async fn who_may_call_each_operation_is_what_the_document_says() {
         [
             "GET /api/v1/meta",
             "GET /api/v1/openapi.json",
+            "POST /api/v1/auth/display/exchange",
             "POST /api/v1/auth/enroll/finish",
             "POST /api/v1/auth/enroll/start",
             "POST /api/v1/auth/invite/finish",
@@ -240,7 +241,7 @@ async fn the_committed_document_is_the_one_the_router_makes_and_the_hub_serves()
     assert_eq!(&served.body, document());
     assert_eq!(served.headers["x-swifty-api"], "1");
     assert_eq!(document()["openapi"], "3.1.0");
-    assert_eq!(document()["info"]["version"], "1.0");
+    assert_eq!(document()["info"]["version"], "1.1");
 }
 
 // ----- responses against their schemas
@@ -406,8 +407,8 @@ fn the_schema_check_catches_drift() {
     };
     let meta = json!({ "$ref": "#/components/schemas/Meta" });
     let good = json!({
-        "product": "Swifty Home", "version": "0.1.0", "api": { "major": 1, "minor": 0 }, "plugin_api": 1,
-        "live": false, "needs_owner": true, "auth": ["passkey"], "events": ["sse"],
+        "product": "Swifty Home", "version": "0.1.0", "api": { "major": 1, "minor": 1 }, "plugin_api": 1,
+        "live": false, "needs_owner": true, "auth": ["passkey", "display"], "events": ["sse"],
     });
     assert_eq!(errors_for(meta.clone(), good.clone()), Vec::<String>::new());
     let mut more = good.clone();

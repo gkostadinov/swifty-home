@@ -126,6 +126,8 @@ pub enum Executor {
     UserInvite,
     /// Removes a family member and everything that lets them sign in.
     UserRemove,
+    /// Makes a single-use pairing code for a wall display.
+    DisplayPair,
     /// Puts a pending VM on the approved list.
     MachineApprove,
     /// Takes a machine off the list.

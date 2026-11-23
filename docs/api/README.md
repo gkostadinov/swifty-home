@@ -42,11 +42,16 @@ a script, a dashboard. The web app the hub serves uses the same API and nothing 
   target). The guards' answers are the same everywhere: `401` without a session
   (`not_signed_in`, or why it ended), `423 session_locked` for a locked session,
   `403 owner_only` for someone other than the owner, `403 bad_origin` for a request
-  that changes something and does not come from the hub's own origin.
+  that changes something and does not come from the hub's own origin. A wall
+  display's token adds three: `401 invalid_token` or `401 display_revoked`,
+  `403 display_not_allowed` for a route or an action a display may not use, and
+  `400 two_credentials` for a request that sends the session cookie and a bearer
+  token together.
 - **Who may call what** is in the document: an operation with no `security` is open
   to anyone; one with the `session` scheme needs a signed-in session; the scope
-  `owner` means the owner only. A family member's request for what only the owner may
-  do is refused and recorded in the audit log.
+  `owner` means the owner only; an operation that also lists the `display` scheme
+  accepts a paired wall display's bearer token. A family member's request for what
+  only the owner may do is refused and recorded in the audit log.
 
 ## Before signing in
 
@@ -56,11 +61,11 @@ a script, a dashboard. The web app the hub serves uses the same API and nothing 
 {
   "product": "Swifty Home",
   "version": "0.1.0",
-  "api": { "major": 1, "minor": 0 },
+  "api": { "major": 1, "minor": 1 },
   "plugin_api": 1,
   "live": true,
   "needs_owner": false,
-  "auth": ["passkey"],
+  "auth": ["passkey", "display"],
   "events": ["sse"]
 }
 ```
@@ -82,11 +87,99 @@ later request sends:
 Every request that changes something (anything but `GET`) must carry the hub's own
 `Origin`, the one in its configuration. Requests from another origin are refused
 with `403 bad_origin`, and there is no CORS: the API is for the hub's own origin.
-Native apps are on the roadmap: [native apps](../roadmap/native-apps.md) describes the
-pairing and bearer tokens planned for them.
+A paired wall display is the one exception, below. Native apps are on the roadmap:
+[native apps](../roadmap/native-apps.md) describes the pairing and bearer tokens
+planned for them.
 
 Signing out is `POST /api/v1/auth/logout`; `POST /api/v1/session/lock` locks the
 session until the next passkey sign-in.
+
+## Wall displays
+
+A screen on the wall that can make plain HTTPS requests with its own headers, and
+nothing more (no cookies, no WebAuthn, no event stream), signs in with a long-lived
+bearer token instead. It acts as a family member of its own, sees and does what
+family may, and polls.
+
+**Pairing.** The owner runs the critical action `display.pair` (target `new`, an
+optional `name`), in the web app under **More → Passkeys → Wall displays**, or through
+the API like any tier 3 action. Its run carries the code, shown once:
+
+```json
+"display_pairing": {
+  "code": "K7QM-3XRA",
+  "name": "Hall display",
+  "expires_at": 1900000600000,
+  "exchange": "/api/v1/auth/display/exchange"
+}
+```
+
+The code works once, for 10 minutes. Case, the dash and spaces do not matter. The
+display trades it for its token. It sends no cookie and no `Origin` (a browser on
+another origin is refused):
+
+```http
+POST /api/v1/auth/display/exchange
+Content-Type: application/json
+
+{ "code": "K7QM-3XRA", "name": "esp-panel" }
+```
+
+```json
+{
+  "token": "swd_3q2-7wEvz1...",
+  "token_type": "Bearer",
+  "display": {
+    "id": "0f6c1d2e3a4b5c6d7e8f9a0b",
+    "name": "Hall display",
+    "user_id": "9a8b7c6d5e4f3a2b1c0d9e8f",
+    "created_at": 1900000060000,
+    "created_by": "1a2b3c4d5e6f7a8b9c0d1e2f",
+    "last_used_at": 1900000060000,
+    "revoked_at": null
+  }
+}
+```
+
+The token is shown only in this answer; the hub keeps its hash. `name` is used only
+when the owner gave none. A wrong, used or expired code is `403 invalid_code`; the hub
+answers at most ten exchanges a minute, right or wrong, and then
+`429 too_many_attempts`. Pairing, the exchange and every refusal are audited.
+
+**Using the token.** Send it on every request:
+
+```http
+GET /api/v1/state
+Authorization: Bearer swd_3q2-7wEvz1...
+```
+
+```http
+POST /api/v1/actions/execute
+Authorization: Bearer swd_3q2-7wEvz1...
+Content-Type: application/json
+
+{ "action": "light.power", "target": "bulb1", "params": { "on": true }, "request_id": "d1" }
+```
+
+- It reaches exactly these: `GET /me`, `/state`, `/state/{target}`, `/devices`,
+  `/rooms`, `/scenes`, `/catalog`, `/actions/runs/{run_id}`, and `POST
+  /actions/execute`, `/actions/prepare`, `/actions/confirm` (`GET /meta` is open
+  anyway). Anything else is `403 display_not_allowed`, audited. The document lists
+  the `display` scheme on each of them.
+- A bearer request needs no `Origin`. A request with both the session cookie and a
+  bearer token is `400 two_credentials`.
+- Tiers 0 to 2 work as for family: tier 2 is prepare and then confirm, both with the
+  token. A display never runs a tier 3 action, whoever it acts as:
+  `403 display_not_allowed`.
+- It does not expire on its own and never locks: there is no idle or 8-hour limit.
+  `GET /me` answers `"via": "display"`, and its session's `expires_at` and
+  `idle_expires_at` are 0. Its `session_ref` is the same on every request, so a
+  confirmation it prepared works only with its own token.
+- `401 display_revoked` means the owner revoked it; pair it again.
+
+**Revoking.** The owner lists the displays with `GET /api/v1/displays` and revokes
+one with `DELETE /api/v1/displays/{id}`: its token stops working at once. Revoking
+only takes access away, so it needs the owner's session and no passkey.
 
 ## Running an action: three flows
 

@@ -64,11 +64,15 @@ pub fn ensure_owner(conn: &Connection, now: i64, handle: &str) -> rusqlite::Resu
     Ok(Person { user_id: id, user_name: "Owner".to_string(), role: Role::Owner })
 }
 
+/// The people of the house. A wall display's own person is not one of them: the
+/// displays are listed and revoked on their own.
 pub fn list_users(conn: &Connection) -> rusqlite::Result<Vec<UserView>> {
     let mut statement = conn.prepare(
         "SELECT u.id, u.name, u.role, u.created_at,
                 (SELECT COUNT(*) FROM credentials c WHERE c.user_id = u.id AND c.revoked_at IS NULL)
-         FROM users u WHERE u.removed_at IS NULL ORDER BY u.created_at ASC, u.rowid ASC",
+         FROM users u
+         WHERE u.removed_at IS NULL AND u.id NOT IN (SELECT user_id FROM displays)
+         ORDER BY u.created_at ASC, u.rowid ASC",
     )?;
     let rows = statement.query_map([], |row| {
         Ok(UserView {
@@ -82,9 +86,11 @@ pub fn list_users(conn: &Connection) -> rusqlite::Result<Vec<UserView>> {
     rows.collect()
 }
 
+/// Whether this is a family member who has not been removed. Not a display's person.
 pub fn is_active_family(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
     conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM users WHERE id = ?1 AND role = 'family' AND removed_at IS NULL)",
+        "SELECT EXISTS(SELECT 1 FROM users WHERE id = ?1 AND role = 'family' AND removed_at IS NULL
+                       AND id NOT IN (SELECT user_id FROM displays))",
         params![id],
         |row| row.get(0),
     )

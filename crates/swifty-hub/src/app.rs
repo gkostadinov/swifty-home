@@ -14,6 +14,7 @@ use crate::clock::Clock;
 use crate::config::{Config, ConfigError};
 use crate::console::ConsoleBroker;
 use crate::crypto::random_bytes;
+use crate::displays::ExchangeLimiter;
 use crate::error::ApiError;
 use crate::events::EventBus;
 use crate::inventory;
@@ -63,6 +64,8 @@ pub struct Inner {
     pub dropped_words: Vec<DroppedWord>,
     /// The plugin setups that are open.
     pub setup: SetupSessions,
+    /// How many display pairing codes were tried in the last minute.
+    pub display_exchanges: ExchangeLimiter,
 }
 
 #[derive(Clone)]
@@ -136,6 +139,7 @@ impl App {
             plugin_words,
             dropped_words,
             setup: SetupSessions::default(),
+            display_exchanges: ExchangeLimiter::default(),
         }));
         app.sync_directory()?;
         // Only after the first load: nobody can be following yet, so what the start

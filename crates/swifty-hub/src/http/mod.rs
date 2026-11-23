@@ -4,8 +4,9 @@
 //! (`GET /`, `GET /app/...`) and `GET /healthz` are outside it, and nothing else
 //! answers: the old unversioned `/api/...` paths are gone, not aliased.
 //!
-//! Every state-changing request must carry the configured `Origin`. There is no
-//! CORS layer, so no response ever grants another origin access.
+//! Every state-changing request must carry the configured `Origin`, except a paired
+//! display's bearer requests and its pairing-code exchange (see [`guards`]). There
+//! is no CORS layer, so no response ever grants another origin access.
 //!
 //! Each file here exposes `routes()`, with paths below the prefix, and [`router`]
 //! mounts them under it. Every route is registered with `utoipa_axum`'s
@@ -18,6 +19,7 @@ pub mod assets;
 pub mod assistant;
 pub mod auth;
 pub mod devices;
+pub mod displays;
 pub mod energy;
 pub mod events;
 pub mod guards;
@@ -57,7 +59,7 @@ pub const API_PREFIX: &str = "/api/v1";
 /// The API's version. Within a major version nothing is removed or renamed; the
 /// minor version moves when something is added.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 0;
+pub const API_MINOR: u32 = 1;
 /// The header every response carries, with [`API_MAJOR`] as its value.
 pub const API_HEADER: &str = "x-swifty-api";
 
@@ -96,6 +98,7 @@ fn api_routes() -> OpenApiRouter<RouterState> {
     OpenApiRouter::new()
         .merge(meta::routes())
         .merge(auth::routes())
+        .merge(displays::routes())
         .merge(people::routes())
         .merge(actions::routes())
         .merge(devices::routes())

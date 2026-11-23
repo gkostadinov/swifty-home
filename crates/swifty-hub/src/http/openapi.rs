@@ -32,6 +32,7 @@ use utoipa::{OpenApi, ToSchema};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
+use super::guards::DISPLAY_ROUTES;
 use super::{RouterState, API_MAJOR, API_MINOR, API_PREFIX};
 use crate::sessions::COOKIE_NAME;
 
@@ -82,7 +83,8 @@ pub struct ErrorDetail {
         description = "API v1 of a Swifty Home hub. Everything is under `/api/v1`; JSON in and out; times are \
 milliseconds since the epoch; ids are opaque strings. Requests are strict (an unknown field is refused), \
 responses may grow (ignore what you do not know). Every response carries `X-Swifty-Api: 1`. Signing in is \
-with a passkey, which sets the session cookie. `docs/api/README.md` in the repository explains the rules and \
+with a passkey, which sets the session cookie; a paired wall display sends a bearer token instead, to the \
+operations that list the `display` scheme. `docs/api/README.md` in the repository explains the rules and \
 walks through the three ways an action runs: direct, confirm, and step-up.",
     ),
     tags(
@@ -91,6 +93,7 @@ walks through the three ways an action runs: direct, confirm, and step-up.",
         (name = "sessions", description = "The current session and the active ones."),
         (name = "people", description = "Each person's favourites and pinned rooms, the people, and invitations."),
         (name = "passkeys", description = "The passkeys. Owner only."),
+        (name = "displays", description = "The paired wall displays. Owner only."),
         (name = "actions", description = "The catalog, running actions in their three flows, and the runs."),
         (name = "audit", description = "The audit log and its check. Owner only."),
         (name = "devices", description = "Devices, their state, names and notes, and generic discovery and adoption."),
@@ -172,6 +175,15 @@ fn finish(document: &mut Value) {
             "name": COOKIE_NAME,
             "description": "The session a passkey sign-in sets (`POST /api/v1/auth/login/finish`). An operation \
                             that asks for the scope `owner` is refused to anyone else with `403 owner_only`.",
+        },
+        "display": {
+            "type": "http",
+            "scheme": "bearer",
+            "description": "A paired wall display's token (`POST /api/v1/auth/display/exchange`), as \
+                            `Authorization: Bearer swd_...`. It acts as a family member, reaches only the operations \
+                            that list this scheme (anything else is `403 display_not_allowed`), never runs a critical \
+                            action, and needs no `Origin`. A request with both the session cookie and a bearer token \
+                            is `400 two_credentials`.",
         }
     });
     document["components"]["headers"] = json!({
@@ -189,6 +201,16 @@ fn finish(document: &mut Value) {
     let Some(paths) = document["paths"].as_object_mut() else {
         return;
     };
+    for (method, path) in DISPLAY_ROUTES {
+        let method = method.to_ascii_lowercase();
+        if let Some(security) =
+            paths.get_mut(*path).and_then(|item| item.get_mut(&method)).map(|op| &mut op["security"])
+        {
+            if let Some(requirements) = security.as_array_mut() {
+                requirements.push(json!({ "display": [] }));
+            }
+        }
+    }
     for (path, item) in paths.iter_mut() {
         let deprecated = path.strip_prefix(API_PREFIX).is_some_and(|below| DEPRECATED.contains(&below));
         for method in METHODS {

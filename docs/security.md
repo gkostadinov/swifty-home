@@ -11,7 +11,8 @@ and, just as plainly, what does not. To report a problem, see
    for one device and says "accepted" or why not. It never sees who asked, which tier
    the action has, a session or the audit log. Whether something worked is decided by
    the hub, from the device's own reading.
-2. **Passkeys are the only way in.** There are no passwords anywhere.
+2. **Passkeys are the only way in for people.** There are no passwords anywhere. A
+   wall display gets a token only from a code the owner made with a passkey.
 3. **Dry-run is the default** and is built so that it cannot reach a device.
 4. **Every action is written down** before any device is touched, in a log that
    cannot be edited without it showing.
@@ -38,7 +39,40 @@ and, just as plainly, what does not. To report a problem, see
   lasts at most 8 hours and locks after 30 idle minutes (configurable, never longer).
   Passive refreshes do not count as activity, so an open tab still locks.
 - **Origin.** Every request that changes something must carry exactly the configured
-  `Origin`. There is no CORS.
+  `Origin`. There is no CORS. A wall display's bearer requests are the one exception,
+  below.
+
+## Wall displays
+
+A screen on the wall (an ESP32 panel, say) cannot hold a passkey or a cookie. It
+gets a bearer token instead, with these limits:
+
+- **Pairing is critical.** `display.pair` is tier 3: the owner confirms it with a
+  passkey. It makes an 8-character code (about 39 bits), shown once, stored hashed,
+  good once for 10 minutes. `POST /api/v1/auth/display/exchange` trades it for the
+  token, and answers at most ten attempts a minute from anyone, right or wrong. At
+  most 16 displays are paired at once.
+- **The token** is 256 random bits, shown once, stored hashed. It starts with `swd_`
+  so a leaked one is easy to recognise.
+- **A display is family, of its own.** Each acts as its own family-role person,
+  never as the owner and never as a real family member, so it sees and does only
+  what family may. It reaches only the routes that read the house and run actions;
+  people, passkeys, displays, sessions, settings, the audit log and the event stream
+  are refused (`403 display_not_allowed`, audited).
+- **Never tier 3.** A display cannot run a critical action, whoever it acts as. It
+  has no passkey to step up with, and its token must not stand in for one. Tier 2
+  still needs prepare and confirm, bound to the display's one stable session.
+- **No expiry, but revocable.** A display does not lock or time out, because nobody
+  is there to sign it in again. The owner revokes it under **Passkeys → Wall
+  displays** (or `DELETE /api/v1/displays/{id}`), which stops it at once.
+- **No Origin, no cookie.** A request with only a bearer token, to a route a display
+  may use, skips the `Origin` check: a browser cannot send an `Authorization` header
+  to another origin without a CORS preflight, and the hub grants none. A request with
+  the session cookie and a bearer token together is refused, so the two cannot be
+  mixed.
+- **Audited.** Pairing, the exchange, revoking, every refusal and every action a
+  display runs are in the audit log, with the display's name as the device and its
+  own person, credential and session.
 
 ## Tiers
 
@@ -154,6 +188,7 @@ Who and what Swifty Home defends against, and where it relies on you:
 | Someone on the internet | The hub listens on loopback only; the proxy terminates TLS; passkeys cannot be phished or guessed; sign-ins are capped | Keep `listen` on `127.0.0.1`, keep the proxy and the system updated, rate-limit `/api/v1/auth/` |
 | Someone on your home network | Same, plus the `Origin` check and `__Host-` cookies. Found devices are only ever reached at addresses the hub found itself | Treat the LAN as shared: many devices (Hue, Plex, WiZ, Tuya, Moonraker) speak plain HTTP or UDP on it, as they always do. Use `https` in a device URL where the device offers it |
 | A family member, or a stolen phone of one | Roles: family see and do only the family list. Critical actions need the owner's passkey | Revoke a lost passkey from **Passkeys**; it ends that person's sessions |
+| A stolen wall display, or its token | It is family of its own: it reaches only reading the house and running family actions, never a critical one, and cannot see or change people, passkeys or settings | Revoke it under **Passkeys → Wall displays**. Put the display on a network you trust; it holds its token in its own storage |
 | A stolen unlocked owner phone | Sessions lock after 30 idle minutes and end after 8 hours. Critical actions still need the passkey again, with user verification | Revoke it from another passkey, ideally your recovery one |
 | The speech link | The voice route refuses a speech service that is not on loopback, before any audio or token is sent | **The speech link is plain HTTP.** Keep the speech service on the hub's machine, or reach it through a tunnel (SSH, WireGuard) that ends on loopback. A forwarder on loopback still carries the audio and token off the machine in the clear, so the tunnel must encrypt |
 | The assistant's model and agent | Swifty sends the model no secret; its actions go through the catalog and tiers; the agent is reached only on loopback | Run the model and agent on machines you trust. Anything you type to Swifty may reach them |
@@ -162,5 +197,5 @@ Who and what Swifty Home defends against, and where it relies on you:
 | A hostile plugin | Nothing in the hub (see above) | Build only plugins you trust |
 
 What Swifty Home does not do yet: per-request rate limiting beyond the cap on open
-sign-ins and on anonymous audit rows (use the proxy), encrypted secrets with
+sign-ins, on display pairing-code exchanges and on anonymous audit rows (use the proxy), encrypted secrets with
 `systemd-creds`, and isolated plugins. All three are on the [roadmap](roadmap.md).

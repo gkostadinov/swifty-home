@@ -12,6 +12,12 @@ this is that hub, rebuilt around plugins and made ready for any house.
 
 ### Added
 
+- **Wall displays.** A screen that can only make plain HTTPS requests pairs with a
+  one-time code from the critical action `display.pair` and polls with a revocable
+  bearer token (`POST /api/v1/auth/display/exchange`, `GET /api/v1/displays`,
+  `DELETE /api/v1/displays/{id}`). It acts as a family member of its own, reaches only
+  the routes that read the house and run actions, never runs a tier 3 action, and is
+  audited by name. API 1.1: `meta.auth` lists `display`, and `GET /me` has `via`.
 - **Plugins.** Every integration is its own crate behind one typed contract,
   `swifty-plugin-api` (plugin API 1), compiled into the binary: `wiz`, `hue`,
   `sonos`, `webos`, `tuya`, `toshiba`, `petkit`, `moonraker`, `proxmox`, `plex`,

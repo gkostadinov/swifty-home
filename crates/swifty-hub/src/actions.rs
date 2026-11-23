@@ -13,7 +13,7 @@ use axum::http::StatusCode;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use swifty_plugin_api::{CapKind, DeviceError, Expect, Op, State};
+use swifty_plugin_api::{CapKind, DeviceError, Expect, Op, State, Tier};
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
@@ -24,6 +24,7 @@ use crate::audit::Event;
 use crate::catalog::{self, is_plain_id, ActionDef, Executor, Facts, Step, Targets, ACK_PARAM};
 use crate::console;
 use crate::crypto::{canonical_json, constant_time_eq, random_id, random_token, sha256_hex};
+use crate::displays;
 use crate::error::ApiError;
 use crate::events;
 use crate::inventory::{self, MachineStatus};
@@ -151,6 +152,10 @@ pub struct RunView {
     /// What the collector said about pairing an agent. Never stored.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pairing: Option<Value>,
+    /// For `display.pair`: the pairing code and when it stops working. Shown once and never stored.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<crate::http::displays::DisplayPairing>)]
+    pub display_pairing: Option<Value>,
     /// The setup an integration action opened: its id and first step. Never stored.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<crate::http::setup::Setup>)]
@@ -374,6 +379,16 @@ fn validate(app: &App, attempt: &Attempt<'_>) -> Result<Validated, ApiError> {
         let error = ApiError::new(StatusCode::NOT_FOUND, "unknown_action", "That action does not exist.");
         return Err(record_refusal(app, attempt, error));
     };
+    // A wall display never runs a critical action, whoever it acts as: it has no
+    // passkey to step up with, and its token must not stand in for one.
+    if def.tier == Tier::Critical && app.store.with(|conn| displays::is_display(conn, &attempt.actor.credential_id))? {
+        let error = ApiError::new(
+            StatusCode::FORBIDDEN,
+            "display_not_allowed",
+            "A display cannot run an action that needs a passkey.",
+        );
+        return Err(record_refusal(app, attempt, error));
+    }
     let index = app.registry.index();
     if !policy::may_run(&index, attempt.actor.role, def.id, attempt.target) {
         let error = ApiError::new(StatusCode::FORBIDDEN, "owner_only", "Only the owner can do this.");
@@ -480,6 +495,11 @@ fn validate(app: &App, attempt: &Attempt<'_>) -> Result<Validated, ApiError> {
         }
         Executor::PluginAdd | Executor::PluginReconfigure | Executor::PluginRemove => {
             if let Some(error) = plugin_actions::refusal(app, def.executor, attempt.target, &params)? {
+                return Err(record_refusal(app, attempt, error));
+            }
+        }
+        Executor::DisplayPair => {
+            if let Some(error) = app.store.with(displays::pairing_refusal)? {
                 return Err(record_refusal(app, attempt, error));
             }
         }
@@ -1300,8 +1320,11 @@ fn finalize(app: &App, run_id: &str, outcome: &Outcome) -> Result<RunView, ApiEr
         )?;
         let view = load_run(tx, run_id)?.ok_or_else(|| ApiError::internal("run row vanished"))?;
         let (credential_ref, session_ref, device, user_ref): (String, String, String, String) = tx.query_row(
-            "SELECT r.credential_id, r.session_ref, r.device, COALESCE(c.user_id, '-')
-             FROM action_runs r LEFT JOIN credentials c ON c.id = r.credential_id WHERE r.id = ?1",
+            "SELECT r.credential_id, r.session_ref, r.device, COALESCE(c.user_id, d.user_id, '-')
+             FROM action_runs r
+             LEFT JOIN credentials c ON c.id = r.credential_id
+             LEFT JOIN displays d ON d.id = r.credential_id
+             WHERE r.id = ?1",
             params![run_id],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )?;
@@ -1356,7 +1379,8 @@ pub fn recent_runs_of(conn: &Connection, user_id: &str, limit: i64) -> rusqlite:
         "SELECT id, action, target, params, channel, step_up, phase, detail, steps, started_at,
                 finished_at, rtt_ms
          FROM action_runs
-         WHERE credential_id IN (SELECT id FROM credentials WHERE user_id = ?1)
+         WHERE credential_id IN (SELECT id FROM credentials WHERE user_id = ?1
+                                 UNION SELECT id FROM displays WHERE user_id = ?1)
          ORDER BY started_at DESC, rowid DESC LIMIT ?2",
     )?;
     let rows = statement.query_map(params![user_id, limit], run_from_row)?;
@@ -1365,8 +1389,9 @@ pub fn recent_runs_of(conn: &Connection, user_id: &str, limit: i64) -> rusqlite:
 
 fn started_run(conn: &Connection, run_id: &str, user_id: &str) -> rusqlite::Result<bool> {
     conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM action_runs r JOIN credentials c ON c.id = r.credential_id
-                       WHERE r.id = ?1 AND c.user_id = ?2)",
+        "SELECT EXISTS(SELECT 1 FROM action_runs r
+                       WHERE r.id = ?1 AND r.credential_id IN (SELECT id FROM credentials WHERE user_id = ?2
+                                                               UNION SELECT id FROM displays WHERE user_id = ?2))",
         params![run_id, user_id],
         |row| row.get(0),
     )
@@ -1411,6 +1436,7 @@ fn run_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RunView> {
         console: None,
         invitation: None,
         pairing: None,
+        display_pairing: None,
         setup: None,
     })
 }
@@ -1433,6 +1459,7 @@ async fn run_action(
         | Executor::PasskeyRevoke
         | Executor::UserInvite
         | Executor::UserRemove
+        | Executor::DisplayPair
         | Executor::MachineApprove
         | Executor::MachineRemove
         | Executor::ProxmoxAddHost
@@ -1663,6 +1690,7 @@ async fn run_press(
             console: None,
             invitation: None,
             pairing: None,
+            display_pairing: None,
             setup: None,
         })
     });
@@ -1686,6 +1714,7 @@ fn run_local(
 
     let mut registration = None;
     let mut invitation = None;
+    let mut display_pairing = None;
     let result: Result<Option<String>, ApiError> = match def.executor {
         Executor::UserInvite => {
             let name = validated.params.get("name").and_then(Value::as_str).unwrap_or_default();
@@ -1701,6 +1730,18 @@ fn run_local(
                     Some("Invitation created. It works once.".to_string())
                 })
                 .map_err(ApiError::from)
+        }
+        Executor::DisplayPair => {
+            let name = validated.params.get("name").and_then(Value::as_str);
+            app.store.tx(|tx| displays::create_pairing(tx, now, name, &actor.user_id)).map(|pairing| {
+                display_pairing = Some(json!({
+                    "code": pairing.code,
+                    "name": name,
+                    "expires_at": pairing.expires_at,
+                    "exchange": crate::http::guards::DISPLAY_EXCHANGE_ROUTE,
+                }));
+                Some("Pairing code made. It works once.".to_string())
+            })
         }
         Executor::UserRemove => app.store.tx(|tx| {
             let ended = users::remove_family(tx, now, &validated.target)?;
@@ -1776,6 +1817,7 @@ fn run_local(
     }
     view.registration = registration;
     view.invitation = invitation;
+    view.display_pairing = display_pairing;
     Ok(view)
 }
 
@@ -1823,6 +1865,7 @@ async fn run_read(app: &App, actor: &Actor, validated: Validated, channel: Chann
         console: None,
         invitation: None,
         pairing: None,
+        display_pairing: None,
         setup: None,
     })
 }

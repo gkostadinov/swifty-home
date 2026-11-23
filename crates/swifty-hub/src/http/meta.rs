@@ -35,7 +35,8 @@ pub struct Meta {
     pub live: bool,
     /// True until the first passkey is enrolled, which is what the enrollment token is for.
     pub needs_owner: bool,
-    /// How a person signs in: `passkey`.
+    /// How a client signs in: `passkey` for a person, `display` for a paired wall
+    /// display's bearer token.
     pub auth: Vec<&'static str>,
     /// How a client hears of changes: `sse` (`GET /api/v1/events`).
     pub events: Vec<&'static str>,
@@ -64,7 +65,7 @@ async fn meta(State(app): State<App>) -> Result<Json<Meta>, ApiError> {
         plugin_api: swifty_plugin_api::API_VERSION,
         live: app.registry.is_live(),
         needs_owner,
-        auth: vec!["passkey"],
+        auth: vec!["passkey", "display"],
         events: vec!["sse"],
     }))
 }

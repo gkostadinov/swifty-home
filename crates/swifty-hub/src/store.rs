@@ -1,7 +1,8 @@
 //! The SQLite store for people, credentials, sessions, in-progress ceremonies,
 //! prepared actions, action runs, the audit log, rooms, plugin instances and their
 //! devices, scenes, notes, stored telemetry samples, the electricity tariff with the
-//! energy cost ledger, and what Swifty remembers and has learned.
+//! energy cost ledger, what Swifty remembers and has learned, and the paired wall
+//! displays.
 //!
 //! The CLI writes the same file while the hub runs. Every write that spans
 //! statements therefore runs in [`Store::tx`], which takes the write lock when it
@@ -19,7 +20,7 @@ use swifty_plugin_api::{Capability, DeviceClass, DeviceDecl, MIN_LIGHT_DIMMING};
 use crate::clock::{Clock, SystemClock};
 
 /// The version [`Store::open`] brings every database to.
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 6;
 /// The audit log has had its present shape since version 2, so a database from
 /// then on can be inspected, including one that has not been upgraded yet.
 const OLDEST_INSPECTABLE: i64 = 2;
@@ -589,6 +590,38 @@ CREATE TABLE energy_ledger (
 );
 "#;
 
+/// Wall displays: a long-lived bearer credential for a screen that cannot hold a
+/// passkey or a cookie, and the single-use codes that pair one. Version 6 only adds
+/// these two tables. See `displays.rs`.
+const MIGRATE_V6: &str = r#"
+-- A paired display. It acts as its own family-role person (`user_id`), and only the
+-- hash of its token is kept. `id` is its credential reference and `session_ref` its
+-- one stable session, in runs, prepared actions and the audit log.
+CREATE TABLE displays (
+    id           TEXT PRIMARY KEY,
+    name         TEXT NOT NULL,
+    token_hash   TEXT NOT NULL UNIQUE,
+    session_ref  TEXT NOT NULL UNIQUE,
+    user_id      TEXT NOT NULL UNIQUE REFERENCES users(id),
+    created_by   TEXT NOT NULL REFERENCES users(id),
+    created_at   INTEGER NOT NULL,
+    last_used_at INTEGER,
+    revoked_at   INTEGER
+);
+
+-- A code `display.pair` made. Only its hash is kept; it works once, for a short time.
+CREATE TABLE display_pairings (
+    id         TEXT PRIMARY KEY,
+    code_hash  TEXT NOT NULL UNIQUE,
+    name       TEXT,
+    created_by TEXT NOT NULL REFERENCES users(id),
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    used_at    INTEGER,
+    display_id TEXT
+);
+"#;
+
 /// Runs every migration after `from` up to `to`, in the transaction given.
 fn upgrade(tx: &Connection, from: i64, to: i64) -> rusqlite::Result<()> {
     if from >= to {
@@ -611,6 +644,9 @@ fn upgrade(tx: &Connection, from: i64, to: i64) -> rusqlite::Result<()> {
     }
     if from < 5 && to >= 5 {
         tx.execute_batch(MIGRATE_V5)?;
+    }
+    if from < 6 && to >= 6 {
+        tx.execute_batch(MIGRATE_V6)?;
     }
     tx.execute_batch(&format!("PRAGMA user_version = {to};"))
 }
@@ -912,6 +948,8 @@ mod tests {
     const ADDED: [&str; 5] = ["plugin_instances", "devices", "device_candidates", "device_notes", "scenes"];
     /// What version 5 adds on top, when the same open takes a version 3 database all the way up.
     const ADDED_BY_V5: [&str; 2] = ["energy_tariff", "energy_ledger"];
+    /// And what version 6 adds after that.
+    const ADDED_BY_V6: [&str; 2] = ["displays", "display_pairings"];
 
     fn audit_key(dir: &Path) -> AuditKey {
         let path = dir.join("audit.key");
@@ -1151,11 +1189,18 @@ INSERT INTO swifty_misses (at, user_id, phrase, outcome) VALUES (9, 'u-owner', '
                     .collect();
                 let now: Vec<_> = schema
                     .iter()
-                    .filter(|(name, _)| !ADDED.contains(&name.as_str()) && !ADDED_BY_V5.contains(&name.as_str()))
+                    .filter(|(name, _)| {
+                        !ADDED.contains(&name.as_str())
+                            && !ADDED_BY_V5.contains(&name.as_str())
+                            && !ADDED_BY_V6.contains(&name.as_str())
+                    })
                     .collect();
                 assert_eq!(now, kept, "only the device store's tables were added and removed");
                 for table in ADDED_BY_V5 {
                     assert!(tables.contains_key(table), "{table} comes with version 5");
+                }
+                for table in ADDED_BY_V6 {
+                    assert!(tables.contains_key(table), "{table} comes with version 6");
                 }
 
                 // A phrase learned under an old id now reads the new one, and nothing
@@ -1391,9 +1436,11 @@ INSERT INTO swifty_misses (at, user_id, phrase, outcome) VALUES (9, 'u-owner', '
         };
         assert!(!before.iter().any(|name| name.starts_with("energy_")));
 
-        let store = Store::open(&path).unwrap();
-        store
-            .with(|conn| -> rusqlite::Result<()> {
+        // Only as far as version 5: later versions add tables of their own.
+        create_version(&path, 5).unwrap();
+        Connection::open(&path)
+            .map(|conn| -> rusqlite::Result<()> {
+                let conn = &conn;
                 assert_eq!(user_version(conn)?, 5);
                 let after = table_names(conn)?;
                 let added: Vec<&String> = after.iter().filter(|name| !before.contains(name)).collect();
@@ -1408,8 +1455,47 @@ INSERT INTO swifty_misses (at, user_id, phrase, outcome) VALUES (9, 'u-owner', '
                 }
                 Ok(())
             })
+            .unwrap()
             .unwrap();
-        // Opening it again changes nothing.
+        // Opening it brings it the rest of the way, and again changes nothing.
+        drop(Store::open(&path).unwrap());
+        Store::open(&path).unwrap();
+    }
+
+    #[test]
+    fn version_six_only_adds_the_displays_and_their_pairing_codes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v5.db");
+        create_version(&path, 5).unwrap();
+        let before = {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "INSERT INTO meta (key, value) VALUES ('owner_id', 'owner-handle');
+                 INSERT INTO device_notes (target, notes) VALUES ('node', '[\"keep me\"]');",
+            )
+            .unwrap();
+            table_names(&conn).unwrap()
+        };
+        assert!(!before.iter().any(|name| name.starts_with("display")));
+
+        let store = Store::open(&path).unwrap();
+        store
+            .with(|conn| -> rusqlite::Result<()> {
+                assert_eq!(user_version(conn)?, 6);
+                let after = table_names(conn)?;
+                let added: Vec<&String> = after.iter().filter(|name| !before.contains(name)).collect();
+                assert_eq!(added, ["display_pairings", "displays"], "nothing else is added");
+                assert!(before.iter().all(|name| after.contains(name)), "and nothing is dropped");
+                let notes: String =
+                    conn.query_row("SELECT notes FROM device_notes WHERE target = 'node'", [], |row| row.get(0))?;
+                assert_eq!(notes, "[\"keep me\"]");
+                for table in ADDED_BY_V6 {
+                    let rows: i64 = conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0))?;
+                    assert_eq!(rows, 0, "{table} starts empty: nothing is paired");
+                }
+                Ok(())
+            })
+            .unwrap();
         drop(store);
         Store::open(&path).unwrap();
     }
