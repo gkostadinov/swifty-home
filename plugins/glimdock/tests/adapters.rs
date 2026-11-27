@@ -86,6 +86,36 @@ async fn threads_by_guest_memory_and_energy_arrive_whole_with_the_two_flat_readi
 }
 
 #[tokio::test]
+async fn each_listed_machine_is_a_device_read_by_its_node_id() {
+    let mock = MockHttp::start(|seen| {
+        if collector_handler(seen).0 != 200 {
+            return (401, String::new());
+        }
+        let node = seen.query.strip_prefix("node=").unwrap_or("").replace("%3A", ":");
+        (200, json!({ "node": { "id": node }, "host": { "cpu_pct": 5.0 } }).to_string())
+    })
+    .await;
+    let mut config = config(&mock.url, SNAPSHOT_PATH);
+    config["nodes"] = json!([{ "id": "remote:pve-a", "host": "host" }, { "id": "agent:power" }]);
+    let present = with_token();
+    let devices: Vec<(String, Vec<_>)> =
+        PLUGIN.devices(&view(&config, &present)).into_iter().map(|d| (d.local_id, d.capabilities)).collect();
+    assert_eq!(devices.iter().map(|d| d.0.as_str()).collect::<Vec<_>>(), ["collector", "node-pve-a", "node-power"]);
+    assert!(devices[1].1.is_empty(), "only the collector is charted, so nothing is counted twice");
+
+    let driver = PLUGIN.connect(live(config, COLLECTOR_TOKEN)).unwrap();
+    let State::Telemetry { data } = driver.read_state("node-pve-a").await.unwrap() else { panic!("not telemetry") };
+    assert_eq!(data["node"]["id"], "remote:pve-a");
+    assert_eq!(data["cpu_usage"], 5.0);
+    assert_eq!(data["swifty"], json!({ "node": "remote:pve-a", "host": "host" }));
+    assert!(matches!(driver.read_state("node-nope").await, Err(DeviceError::Disabled(_))));
+    let State::Telemetry { data } = driver.read_state("collector").await.unwrap() else { panic!("not telemetry") };
+    assert!(data.get("swifty").is_none());
+    let queries: Vec<String> = mock.requests().iter().map(|seen| seen.query.clone()).collect();
+    assert_eq!(queries, ["node=remote%3Apve-a", ""]);
+}
+
+#[tokio::test]
 async fn the_collector_refuses_a_bad_token_and_bad_data() {
     let mock = MockHttp::start(collector_handler).await;
     let driver = PLUGIN.connect(live(config(&mock.url, SNAPSHOT_PATH), "wrong-token")).unwrap();
@@ -129,6 +159,7 @@ async fn a_scheme_relative_snapshot_path_cannot_send_the_token_elsewhere() {
         url: collector.url.clone(),
         snapshot_path: format!("//{}/stolen", elsewhere.url.trim_start_matches("http://")),
         pairing_path: Some(format!("//{}/stolen", elsewhere.url.trim_start_matches("http://"))),
+        nodes: Vec::new(),
     };
     assert!(config.check().is_err(), "the configuration check refuses it first");
     let driver = GlimdockDriver::new(grant(), &config, &COLLECTOR_TOKEN.to_string().into(), timeouts()).unwrap();

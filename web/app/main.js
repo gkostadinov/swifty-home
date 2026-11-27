@@ -33,6 +33,7 @@ import {hostSheets} from './cards/host.js';
 import {routerSheets} from './cards/router.js';
 import {serviceSheets} from './cards/service.js';
 import {telemetrySheets} from './cards/telemetry.js';
+import {nodeSheets} from './cards/node.js';
 import './cards/tv.js';
 import './cards/litter.js';
 import {integrationsSheets} from './pages/integrations.js';
@@ -50,7 +51,7 @@ import {setView,wireSceneLiquid} from './ui/views.js';
 import {route} from './core/router.js';
 
 /* ============================================================ sheet contents */
-const SHEETS={...lightSheets,...speakerSheets,...vmSheets,...feederSheets,...cameraSheets,...printerSheets,...homeSheets,...auditSheets,...passkeysSheets,...memorySheets,...peopleSheets,...monitorSheets,...roomsSheets,...plugSheets,...airconSheets,...cardsSheets,...genericSheets,...hostSheets,...routerSheets,...serviceSheets,...telemetrySheets,...integrationsSheets,...setupSheets,...chatSheets,...voiceSheets};
+const SHEETS={...lightSheets,...speakerSheets,...vmSheets,...feederSheets,...cameraSheets,...printerSheets,...homeSheets,...auditSheets,...passkeysSheets,...memorySheets,...peopleSheets,...monitorSheets,...roomsSheets,...plugSheets,...airconSheets,...cardsSheets,...genericSheets,...hostSheets,...routerSheets,...serviceSheets,...telemetrySheets,...nodeSheets,...integrationsSheets,...setupSheets,...chatSheets,...voiceSheets};
 
 /* ============================================================ wiring */
 wireTile($('#t-lights'),'lights',pickedRoom);wireTile($('#t-music'),'music');wireRoomPick($('#roompick'));

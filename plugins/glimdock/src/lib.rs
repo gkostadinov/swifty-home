@@ -9,6 +9,12 @@
 //!   install keeps its target;
 //! - default name "Glimdock node".
 //!
+//! A collector that reports for several machines (its own, and those it reaches through
+//! remote collectors and agents) can list them under `nodes`. Each becomes a read-only
+//! device of its own, `node-<name>`, of class `telemetry` with no capability: it reads
+//! `GET <snapshot_path>?node=<id>`. Only `collector` reports metrics and feeds the charts;
+//! the hub prices each device's energy counter on its own.
+//!
 //! It reads the node's snapshot (`GET <snapshot_path>`) for the charts and the
 //! health page, and asks the node to start pairing an agent
 //! (`POST <pairing_path>`) when the owner runs `agent.pair`. Nothing else is
@@ -49,6 +55,26 @@ pub const READ_ONLY: &str = "A Glimdock node is read-only here: it reports readi
 
 const NOT_PAIRED: &str = "The node's access token is not stored yet. Run the setup again and paste it.";
 
+const NODE_ROW: &[ConfigField] = &[
+    ConfigField {
+        key: "id",
+        label: "Node id",
+        help: "The collector's id of the machine, such as remote:pve-a or agent:power.",
+        kind: FieldKind::Text { max_len: config::MAX_NODE_ID },
+        required: true,
+        default: None,
+    },
+    ConfigField {
+        key: "host",
+        label: "Proxmox host",
+        help: "The device target of the Proxmox host this machine is, such as host, so the host's page shows \
+               this machine's readings.",
+        kind: FieldKind::Text { max_len: 64 },
+        required: false,
+        default: None,
+    },
+];
+
 const CONFIG_FIELDS: &[ConfigField] = &[
     ConfigField {
         key: "url",
@@ -71,6 +97,14 @@ const CONFIG_FIELDS: &[ConfigField] = &[
         label: "Agent pairing path",
         help: "The path of the node's agent pairing endpoint. Without it, pairing an agent says it is not set up.",
         kind: FieldKind::Text { max_len: config::MAX_PATH },
+        required: false,
+        default: None,
+    },
+    ConfigField {
+        key: "nodes",
+        label: "Machines",
+        help: "The machines this collector reports for, each shown as a device of its own.",
+        kind: FieldKind::Rows { fields: NODE_ROW },
         required: false,
         default: None,
     },
@@ -127,15 +161,25 @@ impl Plugin for Glimdock {
         Readiness::Ready
     }
 
-    fn devices(&self, _instance: &InstanceView<'_>) -> Vec<DeviceDecl> {
-        vec![DeviceDecl {
+    fn devices(&self, instance: &InstanceView<'_>) -> Vec<DeviceDecl> {
+        let mut devices = vec![DeviceDecl {
             local_id: DEVICE.to_string(),
             target_hint: Some(DEVICE.to_string()),
             class: DeviceClass::Telemetry,
             name: DEFAULT_NAME.to_string(),
             capabilities: vec![Capability::Metrics, Capability::AgentPairing],
             attrs: json!({}),
-        }]
+        }];
+        let nodes = GlimdockConfig::parse(instance.config).map(|config| config.nodes).unwrap_or_default();
+        devices.extend(nodes.iter().map(|node| DeviceDecl {
+            local_id: node.local_id(),
+            target_hint: Some(node.local_id()),
+            class: DeviceClass::Telemetry,
+            name: node.id.rsplit(':').next().unwrap_or(&node.id).to_string(),
+            capabilities: Vec::new(),
+            attrs: json!({ "node": node.id, "host": node.host }),
+        }));
+        devices
     }
 
     fn refusal(&self, _instance: &InstanceView<'_>, _device: &str, _op: &Op) -> Option<String> {

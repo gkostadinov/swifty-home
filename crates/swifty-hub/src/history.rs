@@ -4,8 +4,8 @@
 //!
 //! One telemetry node feeds the charts and the health page: the one `[health]
 //! telemetry` names, or else the first active device of class `telemetry` with
-//! readings, in target order ([`telemetry_source`]). Every telemetry node's energy
-//! counter goes into the cost ledger ([`crate::energy`]) each time it is read here.
+//! readings, in target order ([`telemetry_source`]). Every telemetry device's energy
+//! counter goes into its own cost ledger ([`crate::energy`]) each time it is read here.
 
 use std::collections::BTreeMap;
 
@@ -134,13 +134,14 @@ pub fn telemetry_source(app: &App) -> Option<String> {
     }
 }
 
-/// Every active telemetry device that can report readings, in target order, and the one
-/// that feeds the charts when it is not among them.
+/// Every active telemetry device, in target order, and the one that feeds the charts when it
+/// is not among them. Each one's energy counter gets a ledger of its own, so a collector that
+/// also reports for other machines prices each of them; only the source is charted.
 fn telemetry_targets(app: &App) -> Vec<String> {
     let index = app.registry.index();
     let mut targets: Vec<String> = index
         .of_class(DeviceClass::Telemetry)
-        .filter(|device| !device.pending && device.has(CapKind::Metrics))
+        .filter(|device| !device.pending)
         .map(|device| device.target.clone())
         .collect();
     if let Some(source) = telemetry_source(app) {

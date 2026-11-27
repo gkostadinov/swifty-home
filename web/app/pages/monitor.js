@@ -10,7 +10,7 @@ const RANGES={'1h':{label:'1 hour'},'24h':{label:'24 hours'},'7d':{label:'7 days
 let RANGE=(()=>{const r=store.get('range','1h');return RANGES[r]?r:'1h'})();
 const HIST_TTL=60e3,HDATA={};
 /* the host's own load from the host, power and temperature from the device that collects them, a computer's load from its host */
-function histSource(key){if(key==='load')return TGT.host?{path:TGT.host,field:'cpu',scale:100}:null;if(key==='pkgW')return TGT.telemetry?{path:TGT.telemetry,metric:'pkg_watts'}:null;if(key==='pkgC')return TGT.telemetry?{path:TGT.telemetry,metric:'pkg_temp_c'}:null;const m=key.match(/^vm:(.+)$/);return m?{path:m[1],field:'cpu',scale:100}:null}
+function histSource(key){if(key==='load')return TGT.host?{path:TGT.host,field:'cpu',scale:100}:null;const charted=TGT.telemetry&&T.telSrc===TGT.telemetry;if(key==='pkgW')return charted?{path:TGT.telemetry,metric:'pkg_watts'}:null;if(key==='pkgC')return charted?{path:TGT.telemetry,metric:'pkg_temp_c'}:null;const m=key.match(/^vm:(.+)$/);return m?{path:m[1],field:'cpu',scale:100}:null}
 async function histFetch(key,range,h){const src=histSource(key);if(!src){h.at=Date.now();h.arr=[];h.times=[];return}if(h.busy)return;h.busy=true;
   try{const r=await api('GET','/history/'+enc(src.path)+'?range='+range+(src.metric?'&metric='+enc(src.metric):''));
     const rows=src.metric?((r.series||{})[src.metric]||[]).map(p=>[p[0],p[1]]):(r.points||[]).filter(p=>typeof p[src.field]==='number'&&typeof p.time==='number').map(p=>[p.time*1000,p[src.field]*(src.scale||1)]);
@@ -130,6 +130,7 @@ function wireRange(root){$$('[data-range]',root).forEach(b=>b.onclick=()=>{RANGE
 /* health: plain counts, never a reassuring zero from a source that has gone quiet */
 function healthHtml(key){
   if(key!=='host')return `<h3 class="roomhead" style="font-size:17px" id="hl-${esc(key)}">Health, last 24 hours</h3>${notReportingBand('Health readings are only collected for '+T.hostName+'.')}`;
+  if(T.telSrc!==TGT.telemetry)return `<h3 class="roomhead" style="font-size:17px" id="hl-${esc(key)}">Health, last 24 hours</h3>${notReportingBand('Crash and disk counts are collected only for the machine that runs the collector, not for '+T.hostName+'.')}`;
   const H=HEALTHDATA;const counters=faultSection();const rep=!!counters;
   const known=new Set(FAULTS.flatMap(f=>f[3]));
   const extra=rep?Object.keys(counters.counters||{}).filter(k=>!known.has(k)&&counters.counters[k].status==='ok'):[];

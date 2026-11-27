@@ -1,5 +1,5 @@
 import {$,$$,esc,ICON} from '../core/util.js';
-import {DEVINFO,LAST,NOTES,TGT,classOf,nameOf,byTarget,isOwner,NR,stateOf,reasonOf,usable,keyOfTarget,loadNotes,saveNotes} from '../core/store.js';
+import {DEVINFO,LAST,NOTES,TGT,isNode,classOf,nameOf,byTarget,isOwner,NR,stateOf,reasonOf,usable,keyOfTarget,loadNotes,saveNotes} from '../core/store.js';
 import {toast} from '../ui/toast.js';
 import {row,roomOf} from '../ui/sheets.js';
 
@@ -20,7 +20,7 @@ const CARDS={
   router:{label:'Routers',one:'Router',icon:'tech',sheet:t=>'router:'+t},
   camera:{label:'Cameras',one:'Camera',icon:'camera',sheet:t=>t===TGT.camera?'camera':'service:'+t},
   service:{label:'Services',one:'Service',icon:'tech',sheet:t=>'service:'+t},
-  telemetry:{label:'Readings',one:'Telemetry',icon:'tech',sheet:t=>'telemetry:'+t},
+  telemetry:{label:'Readings',one:'Telemetry',icon:'tech',sheet:t=>isNode(t)?'node:'+t:'telemetry:'+t},
 };
 /* any class this page has no card for, today's `other` and whatever a later plugin brings */
 const GENERIC={label:'Other devices',one:'Device',icon:'tech',sheet:t=>'device:'+t};

@@ -26,6 +26,20 @@ Each instance is one node and offers one device:
 | Default name | Glimdock node |
 | State | `{ "kind": "telemetry", "data": <the snapshot> }` |
 
+A collector that also reports for other machines (through remote collectors and
+agents) can list them under `nodes`. Each listed machine becomes a device of its own:
+
+| | |
+| --- | --- |
+| Local id | `node-` and the part of its node id after any `kind:` prefix, in lower case: `remote:pve-a` gives `node-pve-a` |
+| Class | `telemetry`, with no capability, so only `collector` feeds the charts. Each machine's energy counter gets a cost ledger of its own |
+| State | `{ "kind": "telemetry", "data": <that machine's snapshot> }`, read with `GET <snapshot_path>?node=<id>`, plus `swifty: { node, host }` |
+
+A row's optional `host` names the device target of the Proxmox host that machine is.
+The app then takes that host's load, threads, memory and energy from the machine's
+own snapshot instead of from the collector's, and shows each machine on Home with the
+guests that run on it.
+
 Every operation is refused: a node takes no commands. Reading is `state.read`, and
 pairing is the hub's own `agent.pair` action, which is critical and needs a passkey
 step-up. The plugin declares no custom actions.
@@ -51,6 +65,7 @@ The pairing endpoint is never called during setup.
 | `url` | yes | The node's base URL: scheme (`http` or `https`), host and port, nothing else. No path, user, query or fragment. Example: `http://192.0.2.10:8080` |
 | `snapshot_path` | yes | Path of the snapshot endpoint, such as `/api/snapshot` |
 | `pairing_path` | no | Path of the agent pairing endpoint. Without it, `agent.pair` fails with "pairing_path is not configured" |
+| `nodes` | no | Rows of `id` (the collector's node id: letters, digits and `:._-`) and optional `host` (a device target). At most 32. Setting the node up again keeps them |
 
 Both paths must be plain absolute paths: they start with one `/`, and contain no
 `//` at the start, `..`, `?`, `#`, `\` or control characters, and are at most 256

@@ -3,11 +3,11 @@
 
 use async_trait::async_trait;
 use http::header::{HeaderValue, ACCEPT, AUTHORIZATION};
-use serde_json::Value;
+use serde_json::{json, Value};
 use swifty_net::{Http, LiveGrant, Reply, Timeouts};
 use swifty_plugin_api::{AgentPairing, CommandAck, DeviceError, Driver, Op, Secret, State};
 
-use crate::config::GlimdockConfig;
+use crate::config::{GlimdockConfig, NodeRow};
 use crate::protocol::{cleaned, pairing_request, with_flat_readings, MAX_SNAPSHOT};
 use crate::{DEVICE, READ_ONLY};
 
@@ -16,6 +16,7 @@ pub struct GlimdockDriver {
     http: Http,
     snapshot_path: String,
     pairing_path: Option<String>,
+    nodes: Vec<NodeRow>,
     authorization: HeaderValue,
 }
 
@@ -30,6 +31,7 @@ impl GlimdockDriver {
             http: Http::new(grant, &config.url, timeouts, None)?.with_max_body(MAX_SNAPSHOT),
             snapshot_path: config.snapshot_path.clone(),
             pairing_path: config.pairing_path.clone(),
+            nodes: config.nodes.clone(),
             authorization,
         })
     }
@@ -45,7 +47,20 @@ fn answer(reply: &Reply) -> Result<Value, DeviceError> {
 }
 
 fn unknown_device() -> DeviceError {
-    DeviceError::Disabled("A Glimdock node has one device, and this is not it.".to_string())
+    DeviceError::Disabled("This Glimdock collector has no such device.".to_string())
+}
+
+impl GlimdockDriver {
+    async fn snapshot(&self, node: Option<&str>) -> Result<Value, DeviceError> {
+        let mut url = self.http.url(&self.snapshot_path)?;
+        if let Some(node) = node {
+            url.query_pairs_mut().append_pair("node", node);
+        }
+        let request =
+            self.http.get(url).header(AUTHORIZATION, self.authorization.clone()).header(ACCEPT, "application/json");
+        let reply = self.http.send(request).await?;
+        Ok(with_flat_readings(cleaned(answer(&reply)?)))
+    }
 }
 
 #[async_trait]
@@ -55,16 +70,17 @@ impl Driver for GlimdockDriver {
     }
 
     async fn read_state(&self, device: &str) -> Result<State, DeviceError> {
-        if device != DEVICE {
-            return Err(unknown_device());
+        if device == DEVICE {
+            return Ok(State::Telemetry { data: self.snapshot(None).await? });
         }
-        let request = self
-            .http
-            .get(self.http.url(&self.snapshot_path)?)
-            .header(AUTHORIZATION, self.authorization.clone())
-            .header(ACCEPT, "application/json");
-        let reply = self.http.send(request).await?;
-        Ok(State::Telemetry { data: with_flat_readings(cleaned(answer(&reply)?)) })
+        let node = self.nodes.iter().find(|node| node.local_id() == device).ok_or_else(unknown_device)?;
+        let mut data = self.snapshot(Some(&node.id)).await?;
+        // Which machine this is and the Proxmox host it is, for the page: the snapshot's own
+        // `node` block says the first, and nothing in it says the second.
+        if let Some(fields) = data.as_object_mut() {
+            fields.insert("swifty".to_string(), json!({ "node": node.id, "host": node.host }));
+        }
+        Ok(State::Telemetry { data })
     }
 
     fn agents(&self) -> Option<&dyn AgentPairing> {

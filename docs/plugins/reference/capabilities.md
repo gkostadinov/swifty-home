@@ -153,6 +153,7 @@ These act on the hub itself, not on a device through a plugin. A plugin never re
 | `passkey.revoke` | 3 critical | a passkey | This passkey can no longer sign in. |
 | `user.invite` | 3 critical | the word `new` | Creates an invitation that adds one family member with their own passkey. |
 | `user.remove` | 3 critical | a family member | This person can no longer sign in, and their passkeys are revoked. |
+| `display.pair` | 3 critical | the word `new` | Makes a pairing code that a wall display trades for its own long-lived token. |
 | `console.open` | 3 critical | `vm` | Opens one console session on this VM through its host's console proxy. |
 | `machine.approve` | 3 critical | a device waiting for approval | Puts this VM on the approved list, so it can be controlled from here. |
 | `machine.remove` | 3 critical | `vm` | Takes this VM off the approved list. Its host and the VM itself are not touched. |

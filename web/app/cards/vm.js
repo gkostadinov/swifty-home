@@ -1,12 +1,12 @@
 import {$,$$,esc,ICON,PEND} from '../core/util.js';
 import {api} from '../core/api.js';
-import {VMS,HOSTS,T,TGT,vmById,isOwner,NR,refreshSoon,loadMachines,reporting} from '../core/store.js';
+import {VMS,HOSTS,T,TGT,CAT,vmById,isOwner,NR,refreshSoon,loadDevices,loadMachines,loadRooms,reporting} from '../core/store.js';
 import {COMP_SINCE,COMP_SUB} from '../pages/home.js';
 import {PENDING,run} from '../core/actions.js';
 import {toast} from '../ui/toast.js';
 import {A,ACT} from '../core/catalog.js';
 import {pkStep,armGuard} from '../core/guards.js';
-import {SHEET,openSheet,row,failHtml,fmtDay,fmtWhen} from '../ui/sheets.js';
+import {SHEET,openSheet,closeSheet,row,failHtml,fmtDay,fmtWhen} from '../ui/sheets.js';
 import {chartGet,lastOf,chartHtml,wireChart,paintCharts,jumpTo,rangeHtml,wireRange,healthHtml} from '../pages/monitor.js';
 import {placeRow} from '../pages/rooms.js';
 import {CONSOLE,ADDM,copyText,openConsole} from '../console/rfb.js';
@@ -31,13 +31,24 @@ const vmSheets={
       ${notesBlock(v.id)}
       ${healthHtml(v.id)}
       ${placeRow(v.id)}
-      <details class="disc"><summary>Details<svg class="ic chev" aria-hidden="true"><use href="#i-chev"/></svg></summary><dl class="facts"><dt>Listed as</dt><dd>${esc(v.tech)}</dd><dt>First seen</dt><dd>${v.firstSeen?esc(fmtDay(v.firstSeen)):'From the start'}</dd><dt>Approved</dt><dd>${v.pending?'Not yet':v.approvedAt?esc(fmtDay(v.approvedAt)):'From the start'}</dd></dl></details>`;
+      <details class="disc"><summary>Details<svg class="ic chev" aria-hidden="true"><use href="#i-chev"/></svg></summary><dl class="facts"><dt>Listed as</dt><dd>${esc(v.tech)}</dd><dt>First seen</dt><dd>${v.firstSeen?esc(fmtDay(v.firstSeen)):'From the start'}</dd><dt>Approved</dt><dd>${v.pending?'Not yet':v.approvedAt?esc(fmtDay(v.approvedAt)):'From the start'}</dd></dl>
+        ${isOwner()&&!v.pending&&CAT['machine.remove']?`<div class="acts" id="comp-remove-acts"><button class="btn danger" id="comp-remove">Remove from Swifty Home</button></div>`:''}
+      </details>`;
     return {title:v.name,html,glowHue:270,glowA:0.1,
       mount(root){const acts=$('#comp-acts',root);root.dataset.rep=String(rep);
         const wire=()=>$$('[data-verb]',root).forEach(b=>b.onclick=()=>armGuard(ACT.vm(b.dataset.verb,v.id),acts,{channel:'touch'}));wire();
         if(opts.action&&acts){armGuard(opts.action,acts,{channel:opts.channel,transcript:opts.transcript})}
         wireRange(root);const ch=$('#comp-chart',root);if(ch)wireChart(ch,()=>chartGet('vm:'+v.id,{min:0,max:100,fmt:x=>Math.round(x)+'%'}));
         const co=$('#con-open',root);if(co)co.onclick=()=>openConsole(v,root);wireNotes(root);
+        const remove=$('#comp-remove',root);
+        if(remove)remove.onclick=()=>{
+          const action=ACT.removeMachine(v);
+          action.onDone=()=>{
+            if(SHEET.type==='comp:'+v.id)closeSheet();
+            loadDevices().then(()=>Promise.all([loadMachines(),loadRooms()])).finally(refreshSoon).catch(()=>{});
+          };
+          armGuard(action,$('#comp-remove-acts',root),{channel:'touch'});
+        };
         jumpTo(root,opts.jump==='health'?'#hl-'+v.id:opts.jump==='console'?'#con-head':null);},
       update(){const root=$('#sbody');const s=$('#comp-since',root);if(s)s.textContent=COMP_SINCE(v);const sb=$('#comp-sub',root);if(sb)sb.textContent=COMP_SUB(v);const p=$('#comp-pend',root);if(p)p.innerHTML=PENDING[v.id]||v.transition?PEND:'';
         const ld=$('#comp-load',root);if(ld){const n=lastOf('vm:'+v.id);ld.textContent=n==null?NR:Math.round(n)+'%'}

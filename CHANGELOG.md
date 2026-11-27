@@ -12,6 +12,20 @@ this is that hub, rebuilt around plugins and made ready for any house.
 
 ### Added
 
+- **Machines on Home.** The `glimdock` plugin takes an optional `nodes` list: each
+  machine a collector reports for (its own, remote collectors, agents such as a router
+  or a UPS) becomes a read-only device, read with `?node=<id>`. Home shows each with
+  what runs on it, what hangs off it and its mode, and each has a page with its
+  readings, energy, guests, network ports or battery. A node row's `host` ties it to
+  the Proxmox host, whose page then shows that machine's own threads, memory and energy
+  instead of the collector's. The hub keeps an energy cost ledger for every telemetry
+  device, so each machine has its own cost.
+- **Proxmox mode** (`pve-mode`): read a Proxmox host's Default or AI mode and switch it,
+  through a local mode adapter, as a critical action. A switch that restarts the hub's
+  own VM is followed until the host reports the mode asked for.
+- **Remove a machine.** An approved VM's page has a passkey-protected
+  `machine.remove` button that takes it off the hub.
+
 - **Wall displays.** A screen that can only make plain HTTPS requests pairs with a
   one-time code from the critical action `display.pair` and polls with a revocable
   bearer token (`POST /api/v1/auth/display/exchange`, `GET /api/v1/displays`,

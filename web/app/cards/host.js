@@ -23,9 +23,9 @@ const hostSheets={
     const can=HEALTHDATA&&HEALTHDATA.cpu_canary;const canOk=can&&can.status==='ok';
     const stat=(id,label)=>`<div class="stat"><small>${label}</small><b class="num" id="${id}">—</b></div>`;
     /* power and temperature are charted only when something collects them */
-    const charts=[['load','Load','tr-load-chart','Load over time']].concat(TGT.telemetry?[['pkgW','Power','te-pw','Package power over time'],['pkgC','Temp','te-pc','Package temperature over time']]:[]);
+    const charts=[['load','Load','tr-load-chart','Load over time']].concat(T.telSrc&&T.telSrc===TGT.telemetry?[['pkgW','Power','te-pw','Package power over time'],['pkgC','Temp','te-pc','Package temperature over time']]:[]);
     if(!charts.some(c=>c[0]===TE_METRIC))TE_METRIC='load';
-    const readings=off?`<div class="failband">${ICON('warn')}<span>Not reporting. ${esc(name)} is off, so there are no readings: no load, power, memory, storage or network.</span></div>`:`<div class="stats">${stat('tr-load','Load')}${TGT.telemetry?stat('te-w','Power')+stat('te-c','Temperature'):''}${stat('tr-mem','Memory')}</div>
+    const readings=off?`<div class="failband">${ICON('warn')}<span>Not reporting. ${esc(name)} is off, so there are no readings: no load, power, memory, storage or network.</span></div>`:`<div class="stats">${stat('tr-load','Load')}${T.telSrc?stat('te-w','Power')+stat('te-c','Temperature'):''}${stat('tr-mem','Memory')}</div>
       ${T.cores?`<div class="chartwrap"><canvas class="coremap" id="te-core" role="img" aria-label="${esc(coreSummary())}"></canvas><div class="tip num" hidden></div></div><div id="te-core-legend">${coreLegendInner()}</div>`:''}
       ${ramHtml()}
       ${energyHtml()}`;

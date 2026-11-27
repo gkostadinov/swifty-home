@@ -5,11 +5,62 @@
   "root": "GlimdockConfig",
   "structs": {
     "GlimdockConfig": {
-      "url": { "type": "string", "format": "url", "schemes": ["http", "https"] },
-      "snapshot_path": { "type": "string", "format": "plain_path", "max_len": 256 },
-      "pairing_path": { "type": "string", "optional": true, "nullable": true, "format": "plain_path", "max_len": 256 }
+      "url": {
+        "type": "string",
+        "format": "url",
+        "schemes": [
+          "http",
+          "https"
+        ]
+      },
+      "snapshot_path": {
+        "type": "string",
+        "format": "plain_path",
+        "max_len": 256
+      },
+      "pairing_path": {
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "format": "plain_path",
+        "max_len": 256
+      },
+      "nodes": {
+        "type": "rows",
+        "of": "NodeRow",
+        "optional": true
+      }
+    },
+    "NodeRow": {
+      "id": {
+        "type": "string",
+        "max_len": 96
+      },
+      "host": {
+        "type": "string",
+        "optional": true,
+        "nullable": true
+      }
     }
   },
-  "secrets": [{ "slot": "token", "required": true }],
-  "example": { "url": "http://c", "snapshot_path": "/s", "pairing_path": "/pair" }
+  "secrets": [
+    {
+      "slot": "token",
+      "required": true
+    }
+  ],
+  "example": {
+    "url": "http://c",
+    "snapshot_path": "/s",
+    "pairing_path": "/pair",
+    "nodes": [
+      {
+        "id": "remote:pve-a"
+      },
+      {
+        "id": "agent:ups",
+        "host": "host"
+      }
+    ]
+  }
 }

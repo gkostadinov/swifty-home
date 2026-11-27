@@ -28,6 +28,7 @@ all-plugins = [
     "petkit",
     "moonraker",
     "proxmox",
+    "pve-mode",
     "plex",
     "camera",
     "glimdock",
@@ -42,6 +43,7 @@ toshiba = ["dep:swifty-plugin-toshiba"]
 petkit = ["dep:swifty-plugin-petkit"]
 moonraker = ["dep:swifty-plugin-moonraker"]
 proxmox = ["dep:swifty-plugin-proxmox"]
+pve-mode = ["dep:swifty-plugin-pve-mode"]
 plex = ["dep:swifty-plugin-plex"]
 camera = ["dep:swifty-plugin-camera"]
 glimdock = ["dep:swifty-plugin-glimdock"]
@@ -66,6 +68,7 @@ swifty-plugin-plex = { workspace = true, optional = true }
 swifty-plugin-proxmox = { workspace = true, optional = true }
 swifty-plugin-sonos = { workspace = true, optional = true }
 swifty-plugin-toshiba = { workspace = true, optional = true }
+swifty-plugin-pve-mode = { workspace = true, optional = true }
 swifty-plugin-tuya = { workspace = true, optional = true }
 swifty-plugin-webos = { workspace = true, optional = true }
 swifty-plugin-wiz = { workspace = true, optional = true }

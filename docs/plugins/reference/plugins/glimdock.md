@@ -30,6 +30,9 @@ Nothing at all while the hub is in dry-run.
 | `url` | Node URL | URL (http, https) | yes |  | The node's base URL: scheme, host and port only, such as http://192.0.2.10:8080. |
 | `snapshot_path` | Snapshot path | text, at most 256 | yes |  | The path of the node's snapshot endpoint, such as /api/snapshot. A plain absolute path. |
 | `pairing_path` | Agent pairing path | text, at most 256 | no |  | The path of the node's agent pairing endpoint. Without it, pairing an agent says it is not set up. |
+| `nodes` | Machines | a list of rows | no |  | The machines this collector reports for, each shown as a device of its own. |
+| `nodes[].id` | Node id | text, at most 96 | yes |  | The collector's id of the machine, such as remote:pve-a or agent:power. |
+| `nodes[].host` | Proxmox host | text, at most 64 | no |  | The device target of the Proxmox host this machine is, such as host, so the host's page shows this machine's readings. |
 
 ## Secrets
 

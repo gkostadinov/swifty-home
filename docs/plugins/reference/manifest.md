@@ -204,37 +204,39 @@ The variant is the object's one key, or the whole value for `bool`.
 
 A parameter's value reaches the driver in `Op::Custom::args` as a `Scalar`: `bool` as `Bool`, `int` as `Int`, `enum` and `label` as `Text`.
 
-## A custom action, as `plugins/mock` declares it
+## A custom action, as `plugins/pve-mode` declares it
 
 ```json
 {
-  "id": "mock.set_level",
-  "label": "Set a gadget's level",
-  "description": "Sets the level of a pretend gadget, a device of a class the hub has no shape for.",
+  "id": "pve-mode.switch",
+  "label": "Switch host mode",
+  "description": "Choose AI mode or restore Default mode.",
   "consequences": [
-    "Nothing real changes: the gadget lives in memory."
+    "AI mode shuts down the applicable running VMs and starts the host's AI runtime.",
+    "Default mode stops the AI container and starts the VMs that were running before AI mode.",
+    "Swifty Home may briefly disconnect while the controller changes resources."
   ],
   "class": "other",
-  "tier": "comfort",
+  "tier": "critical",
   "params": [
     {
-      "name": "level",
+      "name": "mode",
       "kind": {
-        "int": {
-          "min": 0,
-          "max": 10
-        }
+        "enum": [
+          "Default",
+          "AI"
+        ]
       },
       "required": true,
-      "help": "The level, from 0 to 10."
+      "help": "The mode the host should switch to."
     }
   ],
-  "idempotent": true,
-  "confirm_timeout_ms": 3000,
+  "idempotent": false,
+  "confirm_timeout_ms": 180000,
   "expect": {
     "expect": "field_equals_arg",
-    "field": "level",
-    "arg": "level"
+    "field": "mode",
+    "arg": "mode"
   }
 }
 ```

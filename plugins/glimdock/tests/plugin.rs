@@ -79,7 +79,7 @@ fn the_manifest_describes_a_local_read_only_telemetry_plugin() {
     let slots: Vec<_> = MANIFEST.secrets.iter().map(|slot| slot.slot).collect();
     assert_eq!(slots, ["token"]);
     let keys: Vec<_> = MANIFEST.config.iter().map(|field| field.key).collect();
-    assert_eq!(keys, ["url", "snapshot_path", "pairing_path"]);
+    assert_eq!(keys, ["url", "snapshot_path", "pairing_path", "nodes"]);
     let required: Vec<_> = MANIFEST.config.iter().filter(|field| field.required).map(|field| field.key).collect();
     assert_eq!(required, ["url", "snapshot_path"]);
     // The manifest serialises, so the app and `swifty plugin info` can show it.

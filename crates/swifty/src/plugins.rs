@@ -27,6 +27,8 @@ pub fn compiled_in() -> Vec<&'static dyn Plugin> {
         &swifty_plugin_moonraker::PLUGIN,
         #[cfg(feature = "proxmox")]
         &swifty_plugin_proxmox::PLUGIN,
+        #[cfg(feature = "pve-mode")]
+        &swifty_plugin_pve_mode::PLUGIN,
         #[cfg(feature = "plex")]
         &swifty_plugin_plex::PLUGIN,
         #[cfg(feature = "camera")]
@@ -71,6 +73,7 @@ mod tests {
                 "petkit",
                 "moonraker",
                 "proxmox",
+                "pve-mode",
                 "plex",
                 "camera",
                 "glimdock",

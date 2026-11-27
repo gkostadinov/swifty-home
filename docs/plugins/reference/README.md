@@ -27,6 +27,7 @@ The rustdoc of `swifty-plugin-api` (`cargo doc -p swifty-plugin-api --open`) is 
 | Petkit feeder and litter box | `petkit` | `feeder`, `litter` | Petkit's cloud, not documented for third parties | [plugins/petkit.md](plugins/petkit.md) |
 | Plex | `plex` | `service` | local network | [plugins/plex.md](plugins/plex.md) |
 | Proxmox VE | `proxmox` | `host`, `vm` | local network | [plugins/proxmox.md](plugins/proxmox.md) |
+| Proxmox mode | `pve-mode` | `other` | local network | [plugins/pve-mode.md](plugins/pve-mode.md) |
 | Sonos | `sonos` | `speaker` | local network | [plugins/sonos.md](plugins/sonos.md) |
 | Toshiba air conditioners | `toshiba` | `aircon` | Toshiba's cloud, not documented for third parties | [plugins/toshiba.md](plugins/toshiba.md) |
 | Tuya smart sockets | `tuya` | `plug` | local network | [plugins/tuya.md](plugins/tuya.md) |

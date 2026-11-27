@@ -43,10 +43,18 @@ const NR='Not reporting';
 const D={bulbs:[],plugs:[],acs:[],speaker:{known:false,target:null,name:'Speaker',vol:0,mute:false,source:'',reason:''},tv:{known:false,target:null,name:'TV',on:false,input:'',reason:''},feeder:{known:false,target:null,name:'Feeder',last:null,portions:0,reason:''},litter:{known:false,target:null,name:'Litter box',last:null,busy:false,reason:''}};
 const T={hostKnown:false,hostWas:false,hostUp:false,bootAt:0,hostName:'Host',wgKnown:false,wgOk:false,wgReason:'',routerName:'Router',camKnown:false,camWas:false,camOk:false,camReason:'',
   printer:{known:false,was:false,state:'unknown',nozzle:null,bed:null,layer:null,layers:null,pct:null,reason:'',lostAt:null,name:'Printer'},
-  pkgW:null,pkgC:null,cpu:null,memUsed:null,cores:null,
+  pkgW:null,pkgC:null,cpu:null,memUsed:null,cores:null,telSrc:null,
   /* what the collector says about the machine's threads, the computers on it and its energy: all of it from the snapshot */
   memTotal:null,coreKinds:null,guests:[],energy:null};
 const num=v=>typeof v==='number'&&isFinite(v)?v:null;
+/* a machine a collector reports for: a telemetry device of the collector's plugin that is not charted, read with its own node id */
+const isNode=t=>{const d=DEVINFO[t];return !!d&&d.class==='telemetry'&&d.plugin==='glimdock'&&!hasCap(t,'metrics')};
+const nodeData=t=>{const d=t&&LAST[t];const st=d&&d.available&&d.state;return st&&st.data&&typeof st.data==='object'?st.data:null};
+/* which node is the host: the one whose config row names the host's target. Until its state arrives the device says nothing,
+   so the collector is used only when no node is a host at all */
+function hostTelemetry(){if(!TGT.host)return TGT.telemetry;const nodes=Object.keys(DEVINFO).filter(isNode);
+  const linked=nodes.find(t=>{const d=nodeData(t);return d&&d.swifty&&d.swifty.host===TGT.host});if(linked)return linked;
+  return nodes.length?null:TGT.telemetry}
 const stateOf=t=>{const d=t&&LAST[t];return d&&d.available&&d.state?d.state:null};
 const reasonOf=t=>{const d=t&&LAST[t];return d&&!d.available?(d.simulated?'Dry-run: no device was contacted.':(d.error||NR)):''};
 const usable=t=>{const d=t&&DEVINFO[t];return !d||d.enabled!==false};
@@ -81,7 +89,9 @@ function applyState(r){
   T.hostName=nameOf(TGT.host,'Host');st=stateOf(TGT.host);if(st){T.hostKnown=true;T.hostWas=true;T.hostUp=!!st.up;T.bootAt=Date.now()-(st.uptime_s||0)*1000}else T.hostKnown=false;
   T.routerName=nameOf(TGT.router,'Router');st=stateOf(TGT.router);T.wgKnown=!!st;T.wgOk=st?!!st.wireguard_up:false;T.wgReason=st?'':reasonOf(TGT.router);
   st=stateOf(TGT.camera);T.camKnown=!!st;if(st)T.camWas=true;T.camOk=st?!!st.streaming:false;T.camReason=st?'':reasonOf(TGT.camera);
-  st=stateOf(TGT.telemetry);const c=st&&st.data&&typeof st.data==='object'?st.data:{};
+  /* the readings of the host come from the machine the collector names as that host, when it names one; otherwise, as before,
+     from the collector itself. Never another machine's: a collector can report for several */
+  T.telSrc=hostTelemetry();st=stateOf(T.telSrc);const c=st&&st.data&&typeof st.data==='object'?st.data:{};
   T.pkgW=num(c.pkg_watts);T.pkgC=num(c.pkg_temp_c);T.cpu=num(c.cpu_usage);T.memUsed=num(c.memory_used_bytes);
   const raw=Array.isArray(c.cores)?c.cores:Array.isArray(c.per_core)?c.per_core:null;
   if(raw){const vals=raw.map(x=>typeof x==='number'?x:(x&&(num(x.usage)!=null?x.usage:num(x.util_pct)))).map(num);const pct=vals.some(v=>v!=null&&v>1);T.cores=vals.length&&vals.every(v=>v!=null)?vals.map(v=>clamp(pct?v/100:v,0,1)):null}else T.cores=null;
@@ -137,11 +147,11 @@ async function loadAll(){await Promise.all([loadCatalog(),loadMe()]);if(!isOwner
 const FAULTS=[['segv','Crashes','segfaults',['segfault_count_24h']],['gpf','Protection faults','general protection faults',['gpf_count_24h','general_protection_count_24h']],['ill','Bad instructions','invalid opcodes',['invalid_opcode_count_24h','ill_count_24h']],['core','Core dumps','systemd-coredump',['coredump_count_24h','core_dump_count_24h']],['hw','Hardware errors','kernel hardware error',['hardware_error_count_24h','hw_error_count_24h']],['mce','Machine checks','machine-check events',['mce_count_24h','machine_check_count_24h']]];
 const faultSection=()=>HEALTHDATA&&HEALTHDATA.faults&&HEALTHDATA.faults.status==='ok'?HEALTHDATA.faults:null;
 function faultValue(code){const F=faultSection();if(!F)return null;const f=FAULTS.find(x=>x[0]===code);if(!f)return null;for(const n of f[3]){const c=F.counters&&F.counters[n];if(c&&c.status==='ok'&&num(c.value)!=null)return c.value}return null}
-const crashCount=key=>{if(key!=='host')return 0;return ['segv','gpf','ill','hw','mce'].reduce((s,c)=>s+(faultValue(c)||0),0)};
+const crashCount=key=>{if(key!=='host'||T.telSrc!==TGT.telemetry)return 0;return ['segv','gpf','ill','hw','mce'].reduce((s,c)=>s+(faultValue(c)||0),0)};
 function reporting(key){if(key==='host')return T.hostKnown&&T.hostUp;const v=vmById(key);return !!v&&v.known&&v.state==='running'&&!v.transition&&!v.pending}
 
 
 function devName(){return (S.session&&S.session.device)||'device'}
 function tick(){render()}
 
-export {VMS,HOSTS,PASSKEYS,DISPLAYS,USERS,INVITES,ROOM_NAMES,ROOM_ORDER,ROOMS,CAT,DEVINFO,LAST,PREFS,HEALTHDATA,AUDIT,SCENEDEFS,PLUGINS,PLUGIN_FULL,NOTES,ENERGY,loadEnergy,saveEnergyTariff,energyOfTarget,setPrefs,AUDITLOAD,vmById,slug,escRe,roomByName,roomById,byTarget,classOf,capsOf,capOf,hasCap,targetsOf,nameOf,TGT,pickPrimaries,pluginOf,pluginLabel,S,person,isOwner,NR,D,T,stateOf,reasonOf,usable,TV_LABEL,tvLabel,tvWire,BULBID,keyOfTarget,targetOfKey,rebuildRoomMap,applyState,refreshState,refreshSoon,loadRooms,loadDevices,loadMachines,loadHealth,loadPasskeys,loadDisplays,loadUsers,loadScenes,loadPlugins,loadPluginFull,loadNotes,saveNotes,loadAudit,loadAll,FAULTS,faultSection,faultValue,crashCount,reporting,devName,tick};
+export {isNode,nodeData,ROOMDATA,VMS,HOSTS,PASSKEYS,DISPLAYS,USERS,INVITES,ROOM_NAMES,ROOM_ORDER,ROOMS,CAT,DEVINFO,LAST,PREFS,HEALTHDATA,AUDIT,SCENEDEFS,PLUGINS,PLUGIN_FULL,NOTES,ENERGY,loadEnergy,saveEnergyTariff,energyOfTarget,setPrefs,AUDITLOAD,vmById,slug,escRe,roomByName,roomById,byTarget,classOf,capsOf,capOf,hasCap,targetsOf,nameOf,TGT,pickPrimaries,pluginOf,pluginLabel,S,person,isOwner,NR,D,T,stateOf,reasonOf,usable,TV_LABEL,tvLabel,tvWire,BULBID,keyOfTarget,targetOfKey,rebuildRoomMap,applyState,refreshState,refreshSoon,loadRooms,loadDevices,loadMachines,loadHealth,loadPasskeys,loadDisplays,loadUsers,loadScenes,loadPlugins,loadPluginFull,loadNotes,saveNotes,loadAudit,loadAll,FAULTS,faultSection,faultValue,crashCount,reporting,devName,tick};

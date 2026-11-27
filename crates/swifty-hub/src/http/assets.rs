@@ -67,6 +67,7 @@ const APP_FILES: &[(&str, &str)] = app_files![
     "cards/router.js",
     "cards/service.js",
     "cards/telemetry.js",
+    "cards/node.js",
     "pages/home.js",
     "pages/rooms.js",
     "pages/monitor.js",

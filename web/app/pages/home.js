@@ -17,6 +17,7 @@ import {renderRooms} from '../ui/views.js';
 import {paintTvBar} from '../cards/tv.js';
 import {hasCard,cardSheet} from '../cards/index.js';
 import {genericTile} from '../cards/generic.js';
+import {machinesHtml,paintMachines,nested} from '../cards/node.js';
 import {SHEETS} from '../main.js';
 
 /* ============================================================ rendering the first screen */
@@ -62,6 +63,12 @@ function paintTile(el,kind,room){
 function dupWidths(){for(const el of $$('.tile .dup'))el.style.setProperty('--w',el.closest('.tile').clientWidth+'px');for(const el of $$('.slider .sfill .slab'))el.style.setProperty('--w',el.closest('.slider').clientWidth+'px')}
 /* a computer's word: what it is doing, or how many times it crashed today */
 function compWord(key,on,busy,busyWord,known){const n=reporting(key)?crashCount(key):0;if(busy)return busyWord;if(n)return n+' crash'+(n===1?'':'es');if(!known)return NR;return on?'On':'Off'}
+function machineOnHome(v){
+  if(!v.home||!inView(v.id))return false;
+  /* a host with a mode switch runs only some of its computers at a time; the ones that are off stay under its machine */
+  const moded=v.host==='primary'&&Object.values(DEVINFO).some(d=>d.plugin==='pve-mode');
+  return !moded||!!v.transition||(v.known&&v.state==='running');
+}
 function compTile(v){
   const on=v.known&&v.state==='running';const busy=!!v.transition;
   const word=compWord(v.id,on,busy,busy?v.transition[0].toUpperCase()+v.transition.slice(1)+'…':'',v.known);
@@ -118,7 +125,7 @@ function smallCaps(){
   /* the printer is the owner's: family sees lights, music, TV, pets and the camera */
   if(isOwner())items.push({k:'printer',icon:prLost?'warn':'printer',l:'Printer',st:pr,alert:prLost,show:here(TGT.printer)});
   /* a device of a class this page has no card for gets the generic one */
-  const others=Object.keys(DEVINFO).filter(t=>!hasCard(classOf(t))&&inView(t)).sort(byTarget);
+  const nest=nested();const others=Object.keys(DEVINFO).filter(t=>!hasCard(classOf(t))&&inView(t)).filter(t=>!nest.has(t)).sort(byTarget);
   return items.filter(i=>i.show).map(i=>`<button class="g cap press ${i.alert?'alert':''}" data-sheet="${i.k}" id="c-${i.k}" data-key="${i.k}" ${i.alert?'aria-describedby="title"':''}>${ICON(i.icon)}<span class="lbl">${i.l}</span><span class="st num">${esc(i.st)}</span></button>`).join('')+others.map(genericTile).join('');
 }
 /* the header shrinks once the page has scrolled. The height it loses goes back in as a margin, so the page stays the same length: a shorter page near its end pulls the scroll back up, which would grow the header, which would push the scroll down again, over and over. It grows again only near the very top, for the same reason */
@@ -145,7 +152,9 @@ function render(){
   paintTile(tl,'lights',nowRoom);paintTile(tm,'music');
   const shown=D.plugs.filter(p=>inView(p.target));const pl=$('#plugs');pl.hidden=!shown.length;const ph=shown.map(plugTile).join('');if(pl.dataset.h!==ph){pl.innerHTML=ph;pl.dataset.h=ph}
   const acShown=D.acs.filter(c=>inView(c.target));const al=$('#acs');al.hidden=!acShown.length;const ah=acShown.map(acTile).join('');if(al.dataset.h!==ah){al.innerHTML=ah;al.dataset.h=ah}
-  const comps=$('#comps');const ch=VMS.filter(v=>v.home&&inView(v.id)).map(compTile).join('')+(TGT.host&&inView(TGT.host)?hostTile():'');comps.hidden=!isOwner()||!ch;if(comps.dataset.h!==ch){comps.innerHTML=ch;comps.dataset.h=ch}
+  /* the machines the collector reports for, each with what runs on it; whatever a group shows is not shown again below */
+  const nest=nested();const mh=machinesHtml(inView);const mc=$('#machines');mc.hidden=!mh;paintMachines(mc,mh);
+  const comps=$('#comps');const ch=VMS.filter(v=>machineOnHome(v)&&!nest.has(v.id)).map(compTile).join('')+(TGT.host&&inView(TGT.host)&&!nest.has(TGT.host)?hostTile():'');comps.hidden=!isOwner()||!ch;if(comps.dataset.h!==ch){comps.innerHTML=ch;comps.dataset.h=ch}
   const sm=smallCaps();$('#smalls').hidden=!sm;if($('#smalls').dataset.h!==sm){$('#smalls').innerHTML=sm;$('#smalls').dataset.h=sm}
   $$('#comps .name .long').forEach(e=>e.hidden=isPhone());$$('#comps .name .shrt').forEach(e=>e.hidden=!isPhone());
   if(S.view==='rooms')renderRooms();

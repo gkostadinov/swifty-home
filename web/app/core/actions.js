@@ -33,8 +33,26 @@ const scenePressed=room=>{const h=sceneHolder(room);return WANTED.some(w=>w.item
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 let reqSeq=0;const reqId=()=>'p'+Date.now().toString(36)+'-'+(++reqSeq);
 const clientChannel=ch=>ch==='typed'?'palette':'panel';
-/* a run is asked about again when its event arrives, or after the usual pause when the stream is down */
-async function followRun(v){const t0=Date.now();while(v&&v.phase==='commanded'&&v.run_id){if(Date.now()-t0>240000)break;await runWait(v.run_id,600);v=await api('GET','/actions/runs/'+enc(v.run_id))}return v}
+/* a run is asked about again when its event arrives, or after the usual pause when the stream is down. A host's mode switch
+   can restart the machine this hub runs on before the switch confirms; the host keeps switching, so its mode is read again */
+async function followRun(v){
+  const deadline=Date.now()+240000;
+  const wanted=v&&/\.switch$/.test(v.action||'')&&v.params&&(v.params.mode==='AI'||v.params.mode==='Default')?v.params.mode:null;
+  while(v&&v.run_id){
+    const restarted=!!wanted&&v.phase==='no_response'&&v.detail==='The service restarted before the device confirmed.';
+    if(v.phase!=='commanded'&&!restarted)return v;
+    if(Date.now()>=deadline)return wanted?{...v,phase:'no_response',detail:'Swifty Home could not verify the host’s mode. Check Readings for its current state.'}:v;
+    if(!restarted){await runWait(v.run_id,600);v=await api('GET','/actions/runs/'+enc(v.run_id));continue}
+    await runWait(v.run_id,1500);
+    try{
+      const reading=await api('GET','/state/'+enc(v.target));
+      const fields=reading.available?reading.state?.fields:null;
+      if(fields?.mode===wanted)return {...v,phase:'confirmed',detail:null};
+      if(fields?.phase==='failed')return {...v,phase:'failed',detail:'The host could not finish switching modes. Check its current phase under Readings.'};
+    }catch(e){if(!(e.code==='offline'||[502,503,504].includes(e.status)))throw e}
+  }
+  return v;
+}
 async function run(a){
   a.id=a.id||nid();a.t0=performance.now();ACTIVE[a.id]=a;wantSet(a);PENDING[a.key]=a;render();
   let v;

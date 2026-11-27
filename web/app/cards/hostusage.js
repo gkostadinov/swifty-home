@@ -35,7 +35,7 @@ function tariffWords(t){
 }
 function energyRead(){
   const e=T.energy;if(!e)return `<p class="p2">${NR}.</p>`;
-  const led=energyOfTarget(TGT.telemetry);const t=ENERGY.tariff;
+  const led=energyOfTarget(T.telSrc);const t=ENERGY.tariff;
   const title=e.since!=null?'Energy since '+fmtDay(e.since):'Energy used';
   const domains=e.domains.length>1?e.domains.map(d=>row(null,esc(d.label),d.watts!=null?Math.round(d.watts*10)/10+' W now':null,kwhText(d.kwh))).join(''):'';
   let cost='';
@@ -83,7 +83,7 @@ function energyEdit(){
 }
 /* what the form shows, so a refresh repaints it only when the tariff itself changed */
 const tariffKey=()=>{const t=ENERGY.tariff;return t?JSON.stringify([t.currency,t.day,t.night,t.hours,t.summer,t.zone]):''};
-const energyHtml=()=>!TGT.telemetry?'':`<div id="te-energy"><h3 class="roomhead" style="font-size:17px">Energy</h3>
+const energyHtml=()=>!T.telSrc?'':`<div id="te-energy"><h3 class="roomhead" style="font-size:17px">Energy</h3>
   <div id="te-energy-read">${energyRead()}</div>${isOwner()&&(T.energy||ENERGY.tariff)?`<div id="te-energy-edit" data-key="${esc(tariffKey())}">${energyEdit()}</div>`:''}</div>`;
 
 /* the tariff the form describes, or the reason it is not one yet with the field to fix */

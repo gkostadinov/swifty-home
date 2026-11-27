@@ -31,6 +31,7 @@ swifty-plugin-plex = { path = "plugins/plex", version = "0.1.0" }
 swifty-plugin-proxmox = { path = "plugins/proxmox", version = "0.1.0" }
 swifty-plugin-sonos = { path = "plugins/sonos", version = "0.1.0" }
 swifty-plugin-toshiba = { path = "plugins/toshiba", version = "0.1.0" }
+swifty-plugin-pve-mode = { path = "plugins/pve-mode", version = "0.1.0" }
 swifty-plugin-tuya = { path = "plugins/tuya", version = "0.1.0" }
 swifty-plugin-webos = { path = "plugins/webos", version = "0.1.0" }
 swifty-plugin-wiz = { path = "plugins/wiz", version = "0.1.0" }

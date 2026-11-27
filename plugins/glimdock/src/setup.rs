@@ -12,7 +12,7 @@ use swifty_plugin_api::{
     Driver, Field, FieldType, Scalar, SetupContext, SetupFlow, SetupInput, SetupResult, SetupStep, State,
 };
 
-use crate::config::{GlimdockConfig, MAX_PATH};
+use crate::config::{GlimdockConfig, NodeRow, MAX_PATH};
 use crate::driver::GlimdockDriver;
 use crate::{DEVICE, TOKEN_SLOT};
 
@@ -27,6 +27,9 @@ const MAX_TOKEN: usize = 4096;
 pub struct GlimdockSetup {
     /// What was last entered or stored, to fill the form in again. Never the token.
     draft: BTreeMap<String, String>,
+    /// The machines the stored config lists. The form does not show them, and setting the
+    /// node up again keeps them.
+    nodes: Vec<NodeRow>,
 }
 
 impl GlimdockSetup {
@@ -107,6 +110,9 @@ impl GlimdockSetup {
                 config.insert(key.to_string(), json!(value));
             }
         }
+        if !self.nodes.is_empty() {
+            config.insert("nodes".to_string(), json!(self.nodes));
+        }
         let config = match GlimdockConfig::parse(&Value::Object(config)) {
             Ok(config) => config,
             Err(problem) => return failed(&format!("{problem}.")),
@@ -156,6 +162,9 @@ impl SetupFlow for GlimdockSetup {
                 if let Some(value) = existing.get(key).and_then(Value::as_str) {
                     self.draft.insert(key.to_string(), value.to_string());
                 }
+            }
+            if let Some(nodes) = existing.get("nodes") {
+                self.nodes = serde_json::from_value(nodes.clone()).unwrap_or_default();
             }
         }
         self.form(ctx)
