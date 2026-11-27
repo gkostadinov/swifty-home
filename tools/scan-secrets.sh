@@ -49,7 +49,9 @@ if [ -n "$hits" ]; then
   while IFS= read -r hit; do
     file=${hit%:*}
     line=${hit##*:}
-    rel=$(realpath --relative-to="$ROOT" "$file")
+    # The path from the repository root, without GNU realpath, so the scan runs the same on macOS.
+    abs=$(cd "$(dirname "$file")" && pwd)/$(basename "$file")
+    rel=${abs#"$ROOT"/}
     text=$(sed -n "${line}p" "$file" | tr -d '\r')
     benign "$text" && continue
     sum=$(printf '%s\n' "$text" | sha256sum | cut -d' ' -f1)
