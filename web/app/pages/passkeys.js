@@ -14,7 +14,7 @@ function displaysHtml(){
       <div class="rows" id="dp-rows">${live().map(d=>`<div class="rowi" data-dprow="${esc(d.id)}">${ICON('tablet')}<div class="t"><b>${esc(d.name)}</b><small>paired ${esc(fmtDay(d.created_at))} · last seen ${d.last_used_at?esc(fmtWhen(d.last_used_at)):'never'}</small></div><button class="pill" data-revdisp="${esc(d.id)}">Revoke</button></div>`).join('')||'<p class="quiet">No display is paired.</p>'}</div>
       <input class="field" id="dp-name" placeholder="A name for the display" aria-label="Display name" maxlength="64" autocomplete="off">
       <div class="acts" id="dp-acts"><button class="btn" id="dp-pair">${ICON('plus')}Pair a display</button></div><div id="dp-out"></div>
-      <p class="p2">A display acts as a family member: it shows and uses what you share with the family, and never runs anything that needs a passkey. The code works once, for ten minutes.</p>
+      <p class="p2">A display acts as a family member of its own: it shows and uses what you share with everyone, or what you give that display on the Sharing page, and never runs anything that needs a passkey. The code works once, for ten minutes.</p>
       <div class="rows">${row('wall','Sharing','Choose what displays and family can use',null,'data-open="sharing"')}</div>`}
 function mountDisplays(root,again){
   loadDisplays().then(()=>{const ids=live().map(d=>d.id).join();if(ids!==$$('[data-dprow]',root).map(x=>x.dataset.dprow).join())again()}).catch(()=>{});

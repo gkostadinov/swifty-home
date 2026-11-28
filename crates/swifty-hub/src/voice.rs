@@ -1792,7 +1792,7 @@ pub async fn dispatch(app: &App, actor: &Actor, parsed: Parsed, channel: Channel
                 "why": why,
                 "choices": options
                     .iter()
-                    .filter(|option| policy::may_run(&app.registry.index(), actor.role, option.action, &option.target))
+                    .filter(|option| policy::may_run(&app.registry.index(), actor.who(), option.action, &option.target))
                     .map(choice_json)
                     .collect::<Vec<_>>(),
             }))
@@ -1828,7 +1828,7 @@ pub(crate) async fn dispatch_candidate(
     };
     // Only someone who may run this hears about it. Anyone else takes the normal
     // route below, and is refused the same way as for any other computer.
-    if policy::may_run(&app.registry.index(), actor.role, def.id, &chosen.target)
+    if policy::may_run(&app.registry.index(), actor.who(), def.id, &chosen.target)
         && catalog::takes_console_offline(def, &chosen.target, actions::runs_on(app).as_deref())
     {
         audit_on(app, actor, channel, def.id, &chosen.target, json!({}), "refused: acknowledgement_required")?;

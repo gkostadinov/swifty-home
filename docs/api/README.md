@@ -212,11 +212,59 @@ Content-Type: application/json
 
 `null` (or the default level) goes back to the default and stores nothing. A change is
 audited as `device.sharing` and sent as a `devices` event; from then on `/devices`,
-`/state`, `/catalog` and every action route follow it. A house-wide action (a room,
-a scene, all lights) run by family leaves out a device that is not shared with
-`control`. Only the owner may change it: `403 owner_only` for family, and a display
-cannot reach the route at all. The site file carries it as `sharing` under
+`/state`, `/catalog`, events and every action route follow it. A house-wide action (a
+room, a scene, all lights) run by family leaves out a device that is not shared with
+them with `control`. Only the owner may change it: `403 owner_only` for family, and a
+display cannot reach the route at all. The site file carries it as `sharing` under
 `[[device]]`.
+
+### One person or one display
+
+The level above is everyone's. The owner may also give one family member, or one
+paired display, a level of their own for a device. It wins over everyone's for that
+person only, wider or narrower, and keeps holding when everyone's level changes. Each
+paired display is a person of its own, so two displays (say a board's
+`Mosaico · Partner` and `Mosaico · Guest` profiles, each paired with its own code) can
+see and control different things. A person is named by their person id: a family
+member's `id` from `GET /users`, or a display's `user_id` from `GET /displays` (not its
+`id`). `GET /sharing/people` lists everyone who can be given a level, with the name to
+show (a display's pairing name):
+
+```json
+{ "people": [
+  { "id": "5d1f0a9e8c7b6a5f4e3d2c1b", "name": "Bob", "kind": "family" },
+  { "id": "9a8b7c6d5e4f3a2b1c0d9e8f", "name": "Mosaico · Partner", "kind": "display" }
+] }
+```
+
+```http
+PUT /api/v1/devices/plug-bf0123456789abcdef/sharing/9a8b7c6d5e4f3a2b1c0d9e8f
+Content-Type: application/json
+
+{ "sharing": "control" }
+```
+
+```json
+{
+  "target": "plug-bf0123456789abcdef",
+  "person": "9a8b7c6d5e4f3a2b1c0d9e8f",
+  "name": "Mosaico · Partner",
+  "sharing": "control",
+  "chosen": true,
+  "everyone": "hidden"
+}
+```
+
+`null` (or leaving it out) puts the person back to the same as everyone. `sharing` is
+what they get now and `everyone` the device's own level. `control` still never reaches a
+tier 3 action or one a plugin added. The owner cannot be given a level (`404
+unknown_person`, as for a removed person or a revoked display). The owner's
+`GET /devices` lists each device's `sharing_by_person`, an object of person id to level
+for the people who have one of their own. A change is audited as `device.sharing` with
+the person, and a level goes away when the person is removed or the display revoked. A
+display's name is the one the owner gave in `display.pair`, else the one it sent with
+the code; nothing else about pairing changes. Levels for one person name people of
+this hub only, so the site file does not carry them.
 
 ## White lights
 

@@ -19,7 +19,7 @@ use tokio::sync::watch;
 
 use crate::actions::Phase;
 use crate::crypto::random_bytes;
-use crate::policy::{self, Role};
+use crate::policy::{self, Role, Who};
 use crate::runtime::index::DeviceIndex;
 
 /// How many events the bus keeps for clients that resume.
@@ -137,7 +137,7 @@ impl Viewer {
             Recipients::PersonAndOwner(user_id) => owner || self.user_id == user_id,
             Recipients::Person(user_id) => self.user_id == user_id,
             Recipients::Session(session_ref) => self.session_ref == session_ref,
-            Recipients::MaySee(target) => policy::may_see(index, self.role, target),
+            Recipients::MaySee(target) => policy::may_see(index, Who::new(self.role, &self.user_id), target),
         }
     }
 }
@@ -312,6 +312,7 @@ mod tests {
 
     use super::*;
     use crate::runtime::index;
+    use crate::sharing::Sharing;
 
     fn viewer(role: Role, user_id: &str, session_ref: &str) -> Viewer {
         Viewer { session_ref: session_ref.to_string(), user_id: user_id.to_string(), role }
@@ -415,6 +416,22 @@ mod tests {
             assert_eq!(owner.may_receive(&event, &index), to_owner, "owner, {event:?}");
             assert_eq!(family.may_receive(&event, &index), to_family, "family, {event:?}");
         }
+    }
+
+    #[test]
+    fn a_state_reaches_each_display_by_its_own_level() {
+        let index = index::with_person_sharing(
+            &index::legacy_seeded(),
+            &[("bulb1", "guest-display", Sharing::Hidden), ("vm100", "partner-display", Sharing::See)],
+        );
+        let state = |target: &str| Event::State { target: target.into(), state: State::Plug { on: true } };
+        let guest = viewer(Role::Family, "guest-display", "s-guest");
+        let partner = viewer(Role::Family, "partner-display", "s-partner");
+        let kid = viewer(Role::Family, "kid", "s-kid");
+        assert!(!guest.may_receive(&state("bulb1"), &index), "hidden from this display");
+        assert!(partner.may_receive(&state("bulb1"), &index) && kid.may_receive(&state("bulb1"), &index));
+        assert!(partner.may_receive(&state("vm100"), &index), "shared with this display to see");
+        assert!(!guest.may_receive(&state("vm100"), &index) && !kid.may_receive(&state("vm100"), &index));
     }
 
     #[test]

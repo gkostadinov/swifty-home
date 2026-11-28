@@ -54,6 +54,7 @@ pub fn devices_document(loaded: &Loaded) -> Value {
                 "pending": device.pending,
                 "sharing": device.sharing(),
                 "sharing_default": Sharing::default_for(device.class),
+                "sharing_by_person": device.people,
             })
         })
         .collect();
@@ -99,12 +100,19 @@ fn list(config_path: &Path, json: bool) -> Result<ExitCode, CliError> {
             text(&device["name"]),
             text(&device["class"]),
             text(&device["instance"]),
-            text(&device["sharing"]),
+            match device["sharing_by_person"].as_object().map_or(0, |people| people.len()) {
+                0 => text(&device["sharing"]),
+                n => format!("{} (+{n} own)", text(&device["sharing"])),
+            },
             status,
         ]);
     }
     for line in super::plugin::table(&rows) {
         println!("{line}");
+    }
+    if devices.iter().any(|device| device["sharing_by_person"].as_object().is_some_and(|people| !people.is_empty())) {
+        println!();
+        println!("\"+N own\": that many family members or displays have a level of their own for it (More → Sharing).");
     }
     let waiting = devices.iter().filter(|device| device["pending"] == true).count();
     if waiting > 0 {

@@ -12,6 +12,19 @@ this is that hub, rebuilt around plugins and made ready for any house.
 
 ### Added
 
+- **Sharing with one person or one display.** On top of each device's level for
+  everyone, the owner can give one family member, or one paired wall display, a level of
+  their own, wider or narrower: under **More → Sharing** (pick a person or display at the
+  top) or in each person's menu on the device's page
+  (`PUT /api/v1/devices/{target}/sharing/{person}`, `GET /api/v1/sharing/people`; the
+  owner's `GET /api/v1/devices` lists `sharing_by_person`). Each paired display is a person
+  of its own, so a board that pairs one display per profile can give each profile
+  different devices. Without a level of their own, everyone has exactly what they had.
+  The policy is now always asked about a person, not a role, so the device list, the
+  state, the catalog, events, Swifty's offers, rooms, scenes and every action route
+  follow it alike. A level goes when the person is removed or the display revoked, and
+  each change is audited as `device.sharing` with the person. Database version 9 adds
+  the `person_sharing` table and nothing else. API 1.4.
 - **White lights.** `light.white` (`kelvin` 2200 to 6500, neutral 4000 when left out)
   puts a light that shows colour back to white: Hue uses its white mode (`ct`), or no
   saturation on a light with colour only, and WiZ its `temp`. It takes the same lights as

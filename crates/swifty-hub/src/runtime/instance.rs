@@ -58,6 +58,8 @@ pub struct StoredDevice {
     pub pending: bool,
     /// How far the owner shares it with everyone else, when the owner chose.
     pub sharing: Option<crate::sharing::Sharing>,
+    /// The levels the owner gave single people for it, by person id.
+    pub people: std::collections::BTreeMap<String, crate::sharing::Sharing>,
 }
 
 impl StoredDevice {

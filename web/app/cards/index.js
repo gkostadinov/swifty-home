@@ -1,5 +1,5 @@
 import {$,$$,esc,ICON} from '../core/util.js';
-import {DEVINFO,LAST,NOTES,TGT,isNode,classOf,nameOf,byTarget,isOwner,NR,stateOf,reasonOf,usable,keyOfTarget,loadNotes,saveNotes,SHARE_LEVELS,saveSharing} from '../core/store.js';
+import {DEVINFO,LAST,NOTES,TGT,isNode,classOf,nameOf,byTarget,isOwner,NR,stateOf,reasonOf,usable,keyOfTarget,loadNotes,saveNotes,SHARE_LEVELS,SHARE_PEOPLE,saveSharing} from '../core/store.js';
 import {toast} from '../ui/toast.js';
 import {row,roomOf} from '../ui/sheets.js';
 
@@ -75,16 +75,39 @@ function shareSays(t){const d=DEVINFO[t]||{};return (SHARE_SAYS[d.sharing]||'')+
 /* the three levels as one control; with says, the line under it that says what the level means */
 function shareInner(t,says){const d=DEVINFO[t];if(!d||!d.sharing)return '';
   return `<div class="segc" role="group" aria-label="Sharing of ${esc(nameOf(t))}">${SHARE_LEVELS.map(([v,l])=>`<button data-share="${v}" aria-pressed="${v===d.sharing}">${l}</button>`).join('')}</div>${says?`<p class="p2" data-share-says>${esc(shareSays(t))}</p>`:''}`}
-const shareBlock=(t,whose)=>!isOwner()||!t||!DEVINFO[t]||!DEVINFO[t].sharing?'':`<h3 class="roomhead" style="font-size:17px">${whose?'Sharing of the '+esc(whose):'Shared with family and displays'}</h3><div class="share" data-share-of="${esc(t)}">${shareInner(t,true)}</div>`;
-/* under a device's name on the Sharing page: whether the owner changed it, and from what */
-function shareDefault(t){const d=DEVINFO[t]||{};return d.sharing===d.sharing_default?'Default':'Changed from '+shareWord(d.sharing_default).toLowerCase()}
+/* one person's own level for a device ('' when they have none and follow everyone's), and what that means for them */
+const ownOf=(t,p)=>((DEVINFO[t]||{}).sharing_by_person||{})[p]||'';
+const sameAs=t=>'Same as everyone ('+shareWord((DEVINFO[t]||{}).sharing).toLowerCase()+')';
+function personSays(t,p){const own=ownOf(t,p);return own?'Their own: '+shareWord(own).toLowerCase()+' · everyone: '+shareWord((DEVINFO[t]||{}).sharing).toLowerCase():sameAs(t)}
+/* a menu per family member and paired display: the same as everyone, or a level of their own, wider or narrower */
+function peopleInner(t){if(!SHARE_PEOPLE.length)return '';
+  return `<p class="p2">Each person and display can also have a level of their own.</p><div class="sharepeople">${SHARE_PEOPLE.map(p=>`<label class="shareperson"><span class="t"><b>${esc(p.name)}</b><small>${p.kind==='display'?'display':'family'}</small></span><select class="field" data-share-person="${esc(p.id)}" aria-label="Sharing of ${esc(nameOf(t))} with ${esc(p.name)}"><option value="">${esc(sameAs(t))}</option>${SHARE_LEVELS.map(([v,l])=>`<option value="${v}"${ownOf(t,p.id)===v?' selected':''}>${l}</option>`).join('')}</select></label>`).join('')}</div>`}
+/* one person's level as one control on the Sharing page: the same as everyone, or one of the three */
+function personInner(t,p){const d=DEVINFO[t];if(!d||!d.sharing)return '';const own=ownOf(t,p);
+  return `<div class="segc" role="group" aria-label="Sharing of ${esc(nameOf(t))}">${[['','Same']].concat(SHARE_LEVELS).map(([v,l])=>`<button data-pshare="${v}" data-pshare-who="${esc(p)}" aria-pressed="${v===own}">${l}</button>`).join('')}</div>`}
+const shareBlock=(t,whose)=>!isOwner()||!t||!DEVINFO[t]||!DEVINFO[t].sharing?'':`<h3 class="roomhead" style="font-size:17px">${whose?'Sharing of the '+esc(whose):'Shared with family and displays'}</h3><div class="share" data-share-of="${esc(t)}">${shareInner(t,true)}<div data-share-people>${peopleInner(t)}</div></div>`;
+/* under a device's name on the Sharing page: whether the owner changed it, and from what, and how many have a level of their own */
+function shareDefault(t){const d=DEVINFO[t]||{};const own=Object.keys(d.sharing_by_person||{}).length;
+  return (d.sharing===d.sharing_default?'Default':'Changed from '+shareWord(d.sharing_default).toLowerCase())+(own?' · '+own+' with their own':'')}
 function wireShare(root){
   $$('[data-share-of]',root).forEach(box=>{const t=box.dataset.shareOf;const btns=$$('[data-share]',box);
     const paint=v=>btns.forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.share===v)));
     btns.forEach(b=>b.onclick=async()=>{const d=DEVINFO[t];const lv=b.dataset.share;if(!d||d.sharing===lv)return;const was=d.sharing;
       paint(lv);btns.forEach(x=>x.disabled=true);
       try{await saveSharing(t,lv);toast(SHARE_DONE[lv]||'Saved.','ok')}catch(err){paint(was);toast(err.message,'fail')}
-      finally{btns.forEach(x=>x.disabled=false);const says=$('[data-share-says]',box);if(says)says.textContent=shareSays(t);const def=box.parentNode&&$('[data-share-default]',box.parentNode);if(def)def.textContent=shareDefault(t)}})});
+      finally{btns.forEach(x=>x.disabled=false);const says=$('[data-share-says]',box);if(says)says.textContent=shareSays(t);const def=box.parentNode&&$('[data-share-default]',box.parentNode);if(def)def.textContent=shareDefault(t);const ppl=$('[data-share-people]',box);if(ppl){ppl.innerHTML=peopleInner(t);wirePeople()}}});
+    /* each person's menu on a device's page */
+    const wirePeople=()=>$$('[data-share-person]',box).forEach(sel=>sel.onchange=async()=>{const p=sel.dataset.sharePerson;const was=ownOf(t,p);const lv=sel.value;sel.disabled=true;
+      try{await saveSharing(t,lv||null,p);toast(lv?'Their own level: '+shareWord(lv).toLowerCase()+'.':'Same as everyone now.','ok')}catch(err){sel.value=was;toast(err.message,'fail')}
+      finally{sel.disabled=false;const def=box.parentNode&&$('[data-share-default]',box.parentNode);if(def)def.textContent=shareDefault(t)}});
+    wirePeople();
+    /* one person's control on the Sharing page */
+    const pbtns=$$('[data-pshare]',box);
+    pbtns.forEach(b=>b.onclick=async()=>{const p=b.dataset.pshareWho;const lv=b.dataset.pshare;const was=ownOf(t,p);if(lv===was)return;
+      const paintP=v=>pbtns.forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.pshare===v)));paintP(lv);pbtns.forEach(x=>x.disabled=true);
+      try{await saveSharing(t,lv||null,p);toast(lv?'Their own level: '+shareWord(lv).toLowerCase()+'.':'Same as everyone now.','ok')}catch(err){paintP(was);toast(err.message,'fail')}
+      finally{pbtns.forEach(x=>x.disabled=false);const def=box.parentNode&&$('[data-share-default]',box.parentNode);if(def)def.textContent=personSays(t,p)}});
+  });
 }
 function wireNotes(root){
   $$('[data-notes]',root).forEach(box=>{const t=box.dataset.notes;
@@ -110,4 +133,4 @@ const cardsSheets={
   },
 };
 
-export {CARDS,GENERIC,cardOf,hasCard,cardSheet,iconOf,sentence,fieldName,readings,deviceWord,notesBlock,wireNotes,shareInner,shareDefault,wireShare,cardsSheets};
+export {CARDS,GENERIC,cardOf,hasCard,cardSheet,iconOf,sentence,fieldName,readings,deviceWord,notesBlock,wireNotes,shareInner,shareDefault,personInner,personSays,wireShare,cardsSheets};

@@ -106,7 +106,7 @@ async fn set_favourites(
     let index = app.registry.index();
     let allowed = |target: &String| {
         policy::SCENE_FAVOURITES.contains(&target.as_str())
-            || (may_see(&index, person.role, target) && index.get(target).is_some_and(|device| !device.pending))
+            || (may_see(&index, person.into(), target) && index.get(target).is_some_and(|device| !device.pending))
     };
     if !body.targets.iter().all(allowed) {
         return Err(unprocessable("invalid_favourites", "One of those cannot be a favourite."));

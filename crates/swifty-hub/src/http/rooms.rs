@@ -12,7 +12,6 @@ use super::guards::{Authed, Body, Owner};
 use super::{audit_arrangement, NameBody, RoomList, RouterState, TargetList};
 use crate::app::App;
 use crate::error::ApiError;
-use crate::policy::Role;
 use crate::rooms::{self, LightSetting, RoomView};
 
 pub(crate) fn routes() -> OpenApiRouter<RouterState> {
@@ -63,7 +62,7 @@ pub struct Deleted {
 )]
 async fn rooms_list(State(app): State<App>, Authed(session): Authed) -> Result<Json<Rooms>, ApiError> {
     let index = app.registry.index();
-    let rooms = app.store.with(|conn| rooms::list(conn, &index, session.person.role))?;
+    let rooms = app.store.with(|conn| rooms::list(conn, &index, (&session.person).into()))?;
     Ok(Json(Rooms { rooms }))
 }
 
@@ -85,7 +84,7 @@ async fn room_create(
     let room = app.store.tx(|tx| -> Result<_, ApiError> {
         let id = rooms::create(tx, now, &body.name)?;
         audit_arrangement(&app, tx, &session, "room.create", &id, json!({ "name": body.name }))?;
-        rooms::get(tx, &app.registry.index(), Role::Owner, &id)
+        rooms::get(tx, &app.registry.index(), (&session.person).into(), &id)
     })?;
     Ok(Json(OneRoom { room }))
 }
@@ -109,7 +108,7 @@ async fn room_rename(
     let room = app.store.tx(|tx| -> Result<_, ApiError> {
         rooms::rename(tx, &id, &body.name)?;
         audit_arrangement(&app, tx, &session, "room.rename", &id, json!({ "name": body.name }))?;
-        rooms::get(tx, &app.registry.index(), Role::Owner, &id)
+        rooms::get(tx, &app.registry.index(), (&session.person).into(), &id)
     })?;
     Ok(Json(OneRoom { room }))
 }
@@ -152,7 +151,7 @@ async fn rooms_order(
     let rooms = app.store.tx(|tx| -> Result<_, ApiError> {
         rooms::reorder(tx, &body.rooms)?;
         audit_arrangement(&app, tx, &session, "room.order", "-", Value::Null)?;
-        rooms::list(tx, &app.registry.index(), Role::Owner)
+        rooms::list(tx, &app.registry.index(), (&session.person).into())
     })?;
     Ok(Json(Rooms { rooms }))
 }
@@ -176,7 +175,7 @@ async fn room_devices(
     let room = app.store.tx(|tx| -> Result<_, ApiError> {
         rooms::set_devices(tx, &app.registry.index(), &id, &body.targets)?;
         audit_arrangement(&app, tx, &session, "room.devices", &id, json!({ "targets": body.targets }))?;
-        rooms::get(tx, &app.registry.index(), Role::Owner, &id)
+        rooms::get(tx, &app.registry.index(), (&session.person).into(), &id)
     })?;
     Ok(Json(OneRoom { room }))
 }
@@ -200,7 +199,7 @@ async fn room_scene_save(
     let room = app.store.tx(|tx| -> Result<_, ApiError> {
         rooms::save_scene(tx, &app.registry.index(), &id, &body.name, &body.settings)?;
         audit_arrangement(&app, tx, &session, "room.scene_save", &id, json!({ "name": body.name }))?;
-        rooms::get(tx, &app.registry.index(), Role::Owner, &id)
+        rooms::get(tx, &app.registry.index(), (&session.person).into(), &id)
     })?;
     Ok(Json(OneRoom { room }))
 }

@@ -1,23 +1,27 @@
 //! What the owner shares of each device with everyone else in the house.
 //!
-//! A family member and a wall display get the same setting: a display acts as a
-//! family member everywhere else, and whatever it can do, anyone standing in front
-//! of it can do. One level per device keeps what the owner sees and what the hub
-//! enforces the same thing.
+//! Each device is [`Sharing::Hidden`], [`Sharing::See`] or [`Sharing::Control`] for
+//! everyone but the owner: family members and wall displays alike, since a display
+//! acts as a family member of its own and whatever it can do, anyone standing in
+//! front of it can do. Without a choice of the owner's, a device keeps its class's
+//! default: lights, music, TV, pets and the camera are controlled, everything else
+//! hidden, exactly as before there was a setting. Only a level that differs from
+//! that default is stored, in `device_sharing`, by target, like names and notes, so
+//! it survives the device being removed and found again.
 //!
-//! Each device is [`Sharing::Hidden`], [`Sharing::See`] or [`Sharing::Control`].
-//! Without a choice of the owner's, a device keeps its class's default: lights,
-//! music, TV, pets and the camera are controlled, everything else hidden, exactly
-//! as before there was a setting. Only a level that differs from that default is
-//! stored, in `device_sharing`, by target, like names and notes, so it survives
-//! the device being removed and found again.
+//! On top of that the owner may give one person a level of their own for a device:
+//! a family member, or one wall display (each display is a person of its own, so a
+//! board's "Mosaico · Partner" and "Mosaico · Guest" can differ). That level wins
+//! over the device's for that person only, wider or narrower, and is kept in
+//! `person_sharing` until the owner sets it back to "same as everyone" or the person
+//! is removed (a display revoked). Everyone without one follows the device's level.
 //!
-//! The device index carries the level and `policy` reads it there, so the device
-//! list, the state, the catalog, events and every action route agree.
+//! The device index carries both and `policy` reads them there, so the device list,
+//! the state, the catalog, events and every action route agree.
 
 use std::collections::BTreeMap;
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use swifty_plugin_api::{Audience, DeviceClass};
 
@@ -124,6 +128,126 @@ pub fn remove(conn: &Connection, target: &str) -> rusqlite::Result<bool> {
     Ok(conn.execute("DELETE FROM device_sharing WHERE target = ?1", params![target])? == 1)
 }
 
+/// Every level the owner gave one person, by target and then person id: only for
+/// people still in the house (a removed family member's or a revoked display's are
+/// gone). A database from before version 9 has none.
+pub fn people(conn: &Connection) -> rusqlite::Result<BTreeMap<String, BTreeMap<String, Sharing>>> {
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'person_sharing')",
+        [],
+        |row| row.get(0),
+    )?;
+    let mut out: BTreeMap<String, BTreeMap<String, Sharing>> = BTreeMap::new();
+    if !exists {
+        return Ok(out);
+    }
+    let mut statement = conn.prepare(
+        "SELECT p.target, p.user_id, p.level FROM person_sharing p JOIN users u ON u.id = p.user_id
+         WHERE u.removed_at IS NULL AND u.role = 'family' ORDER BY p.target ASC, p.user_id ASC",
+    )?;
+    let rows = statement
+        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)))?;
+    for row in rows {
+        let (target, person, level) = row?;
+        match Sharing::parse(&level) {
+            Some(level) => {
+                out.entry(target).or_default().insert(person, level);
+            }
+            None => tracing::warn!(device = %target, %level, "a stored sharing level this build does not know"),
+        }
+    }
+    Ok(out)
+}
+
+/// Gives one person a level of their own for a device, or with `None` takes it
+/// away so they follow the device's level again ("same as everyone"). A level is
+/// kept as given, even when it equals the device's today, so it still holds when
+/// the device's level changes. Says what is stored now.
+pub fn set_for_person(
+    conn: &Connection,
+    target: &str,
+    person: &str,
+    level: Option<Sharing>,
+    now: i64,
+    by: &str,
+) -> rusqlite::Result<Option<Sharing>> {
+    match level {
+        None => {
+            conn.execute("DELETE FROM person_sharing WHERE target = ?1 AND user_id = ?2", params![target, person])?;
+            Ok(None)
+        }
+        Some(level) => {
+            conn.execute(
+                "INSERT INTO person_sharing (target, user_id, level, set_at, set_by) VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(target, user_id) DO UPDATE SET level = excluded.level, set_at = excluded.set_at,
+                                                            set_by = excluded.set_by",
+                params![target, person, level.name(), now, by],
+            )?;
+            Ok(Some(level))
+        }
+    }
+}
+
+/// Forgets every level a person was given: they were removed, or the display was
+/// revoked. Says how many there were.
+pub fn forget_person(conn: &Connection, person: &str) -> rusqlite::Result<usize> {
+    conn.execute("DELETE FROM person_sharing WHERE user_id = ?1", params![person])
+}
+
+/// Someone the owner can give a level of their own: a family member, or a wall
+/// display's person.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct SharedWith {
+    /// The person id: a family member's, or the one a display acts as (its `user_id`
+    /// in `GET /displays`).
+    pub id: String,
+    /// Their name, or the display's pairing name.
+    pub name: String,
+    pub kind: PersonKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PersonKind {
+    Family,
+    Display,
+}
+
+/// Everyone the owner can give a level now: family members who were not removed,
+/// then displays that were not revoked, each in the order they joined.
+pub fn shareable_people(conn: &Connection) -> rusqlite::Result<Vec<SharedWith>> {
+    let mut statement = conn.prepare(
+        "SELECT u.id, COALESCE(d.name, u.name), d.id IS NOT NULL
+         FROM users u LEFT JOIN displays d ON d.user_id = u.id
+         WHERE u.role = 'family' AND u.removed_at IS NULL AND d.revoked_at IS NULL
+         ORDER BY d.id IS NOT NULL, u.created_at ASC, u.rowid ASC",
+    )?;
+    let rows = statement.query_map([], shared_with)?;
+    rows.collect()
+}
+
+fn shared_with(row: &rusqlite::Row<'_>) -> rusqlite::Result<SharedWith> {
+    let display: bool = row.get(2)?;
+    Ok(SharedWith {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        kind: if display { PersonKind::Display } else { PersonKind::Family },
+    })
+}
+
+/// The person with this id, if the owner can give them a level now: a family
+/// member who was not removed, or a display that was not revoked. Never the owner.
+pub fn shareable_person(conn: &Connection, id: &str) -> rusqlite::Result<Option<SharedWith>> {
+    conn.query_row(
+        "SELECT u.id, COALESCE(d.name, u.name), d.id IS NOT NULL
+         FROM users u LEFT JOIN displays d ON d.user_id = u.id
+         WHERE u.id = ?1 AND u.role = 'family' AND u.removed_at IS NULL AND d.revoked_at IS NULL",
+        params![id],
+        shared_with,
+    )
+    .optional()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,6 +303,60 @@ mod tests {
                 assert!(!remove(conn, "bulb1")?);
                 assert!(remove(conn, "later")?);
                 assert!(all(conn)?.is_empty());
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn a_person_keeps_their_own_level_until_it_is_taken_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("home.db")).unwrap();
+        store
+            .with(|conn| -> rusqlite::Result<()> {
+                conn.execute_batch(
+                    "INSERT INTO users (id, handle, name, role, created_at) VALUES
+                       ('owner', 'o', 'Owner', 'owner', 1), ('kid', 'k', 'Kid', 'family', 1),
+                       ('hall', 'display-1', 'Wall display', 'family', 1), ('gone', 'g', 'Gone', 'family', 1);
+                     INSERT INTO displays (id, name, token_hash, session_ref, user_id, created_by, created_at)
+                       VALUES ('d1', 'Mosaico · Partner', 'h', 's', 'hall', 'owner', 1);",
+                )?;
+                assert!(people(conn)?.is_empty(), "nobody has a level of their own to begin with");
+                let (see, control) = (Some(Sharing::See), Some(Sharing::Control));
+                assert_eq!(set_for_person(conn, "plug", "hall", control, 1, "owner")?, control);
+                assert_eq!(
+                    set_for_person(conn, "plug", "kid", Some(Sharing::Hidden), 2, "owner")?,
+                    Some(Sharing::Hidden)
+                );
+                assert_eq!(set_for_person(conn, "ac", "kid", see, 3, "owner")?, see);
+                assert_eq!(set_for_person(conn, "ac", "kid", control, 4, "owner")?, control, "the last choice wins");
+                assert_eq!(set_for_person(conn, "tv", "gone", see, 5, "owner")?, see);
+                conn.execute("UPDATE users SET removed_at = 6 WHERE id = 'gone'", [])?;
+                let stored = people(conn)?;
+                assert_eq!(stored["plug"]["hall"], Sharing::Control);
+                assert_eq!(stored["plug"]["kid"], Sharing::Hidden);
+                assert_eq!(stored["ac"]["kid"], Sharing::Control);
+                assert!(!stored.contains_key("tv"), "a removed person's levels count for nothing");
+
+                assert_eq!(set_for_person(conn, "plug", "kid", None, 7, "owner")?, None, "same as everyone");
+                assert!(!people(conn)?["plug"].contains_key("kid"));
+                assert_eq!(forget_person(conn, "hall")?, 1);
+                assert_eq!(forget_person(conn, "gone")?, 1);
+                assert_eq!(people(conn)?.keys().collect::<Vec<_>>(), ["ac"]);
+
+                // Who may be given a level: a family member and a display, never the
+                // owner, a removed person or a revoked display.
+                let kid = shareable_person(conn, "kid")?.unwrap();
+                assert_eq!((kid.name.as_str(), kid.kind), ("Kid", PersonKind::Family));
+                let hall = shareable_person(conn, "hall")?.unwrap();
+                assert_eq!((hall.name.as_str(), hall.kind), ("Mosaico · Partner", PersonKind::Display));
+                assert_eq!(shareable_person(conn, "owner")?, None);
+                assert_eq!(shareable_person(conn, "gone")?, None);
+                assert_eq!(shareable_person(conn, "nobody")?, None);
+                let names: Vec<String> = shareable_people(conn)?.into_iter().map(|person| person.name).collect();
+                assert_eq!(names, ["Kid", "Mosaico · Partner"], "family first, then displays");
+                conn.execute("UPDATE displays SET revoked_at = 8 WHERE id = 'd1'", [])?;
+                assert_eq!(shareable_person(conn, "hall")?, None);
                 Ok(())
             })
             .unwrap();

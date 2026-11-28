@@ -26,7 +26,7 @@ use crate::catalog::{self, ActionDef, Targets};
 use crate::error::ApiError;
 use crate::inventory;
 use crate::passkeys;
-use crate::policy::{self, Role};
+use crate::policy::{self, Role, Who};
 use crate::rooms;
 use crate::users;
 
@@ -188,11 +188,11 @@ impl CatalogEntry {
     responses((status = 200, body = Catalog))
 )]
 async fn catalog_list(State(app): State<App>, Authed(session): Authed) -> Result<Json<Catalog>, ApiError> {
-    let role = session.person.role;
+    let who = Who::from(&session.person);
     let index = app.registry.index();
     let stored = app.store.with(|conn| -> Result<StoredTargets, ApiError> {
         Ok(StoredTargets {
-            rooms: rooms::list(conn, &index, role)?.into_iter().map(|room| room.id).collect(),
+            rooms: rooms::list(conn, &index, who)?.into_iter().map(|room| room.id).collect(),
             users: users::list_users(conn)?
                 .into_iter()
                 .filter(|user| user.role == Role::Family)
@@ -218,10 +218,10 @@ async fn catalog_list(State(app): State<App>, Authed(session): Authed) -> Result
                 Targets::Instance => stored.instances.clone(),
                 _ => def.admitted(&index),
             };
-            targets.retain(|target| policy::may_run(&index, role, def.id, target));
+            targets.retain(|target| policy::may_run(&index, who, def.id, target));
             // Listed when there is something this person may do with it now, or would
             // be once there is a target for it.
-            let visible = !targets.is_empty() || policy::may_run(&index, role, def.id, "-");
+            let visible = !targets.is_empty() || policy::may_run(&index, who, def.id, "-");
             visible.then(|| CatalogEntry::new(def, &targets))
         })
         .collect();

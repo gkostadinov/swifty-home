@@ -399,6 +399,7 @@ mod tests {
             audience: Audience::Owner,
             pending: false,
             shared: None,
+            people: Default::default(),
         }
     }
 

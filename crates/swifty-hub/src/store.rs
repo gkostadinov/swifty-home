@@ -20,7 +20,7 @@ use swifty_plugin_api::{Capability, DeviceClass, DeviceDecl, MIN_LIGHT_DIMMING};
 use crate::clock::{Clock, SystemClock};
 
 /// The version [`Store::open`] brings every database to.
-pub const SCHEMA_VERSION: i64 = 8;
+pub const SCHEMA_VERSION: i64 = 9;
 /// The audit log has had its present shape since version 2, so a database from
 /// then on can be inspected, including one that has not been upgraded yet.
 const OLDEST_INSPECTABLE: i64 = 2;
@@ -642,6 +642,22 @@ CREATE TABLE device_sharing (
 /// still has its shipped level white, so applying one undoes a colour. See `scenes.rs`.
 const MIGRATE_V8: &str = "ALTER TABLE scenes ADD COLUMN kelvin INTEGER;";
 
+/// Sharing person by person. Version 9 only adds this table: a person without a row
+/// follows the device's own level, so an install at version 8 behaves exactly as
+/// before. See `sharing.rs`.
+const MIGRATE_V9: &str = r#"
+-- How far a device is shared with one person: a family member, or the person a
+-- wall display acts as. It wins over the device's own level for that person only.
+CREATE TABLE person_sharing (
+    target  TEXT NOT NULL,
+    user_id TEXT NOT NULL REFERENCES users(id),
+    level   TEXT NOT NULL CHECK (level IN ('hidden', 'see', 'control')),
+    set_at  INTEGER NOT NULL,
+    set_by  TEXT NOT NULL,
+    PRIMARY KEY (target, user_id)
+);
+"#;
+
 /// Runs every migration after `from` up to `to`, in the transaction given.
 fn upgrade(tx: &Connection, from: i64, to: i64) -> rusqlite::Result<()> {
     if from >= to {
@@ -674,6 +690,9 @@ fn upgrade(tx: &Connection, from: i64, to: i64) -> rusqlite::Result<()> {
     if from < 8 && to >= 8 {
         tx.execute_batch(MIGRATE_V8)?;
         crate::scenes::whiten_house_scenes(tx)?;
+    }
+    if from < 9 && to >= 9 {
+        tx.execute_batch(MIGRATE_V9)?;
     }
     tx.execute_batch(&format!("PRAGMA user_version = {to};"))
 }
@@ -979,6 +998,7 @@ mod tests {
     const ADDED_BY_V6: [&str; 2] = ["displays", "display_pairings"];
     /// And version 7.
     const ADDED_BY_V7: [&str; 1] = ["device_sharing"];
+    const ADDED_BY_V9: [&str; 1] = ["person_sharing"];
 
     fn audit_key(dir: &Path) -> AuditKey {
         let path = dir.join("audit.key");
@@ -1223,6 +1243,7 @@ INSERT INTO swifty_misses (at, user_id, phrase, outcome) VALUES (9, 'u-owner', '
                             && !ADDED_BY_V5.contains(&name.as_str())
                             && !ADDED_BY_V6.contains(&name.as_str())
                             && !ADDED_BY_V7.contains(&name.as_str())
+                            && !ADDED_BY_V9.contains(&name.as_str())
                     })
                     .collect();
                 assert_eq!(now, kept, "only the device store's tables were added and removed");
@@ -1234,6 +1255,9 @@ INSERT INTO swifty_misses (at, user_id, phrase, outcome) VALUES (9, 'u-owner', '
                 }
                 for table in ADDED_BY_V7 {
                     assert!(tables.contains_key(table), "{table} comes with version 7");
+                }
+                for table in ADDED_BY_V9 {
+                    assert!(tables.contains_key(table), "{table} comes with version 9");
                 }
 
                 // A phrase learned under an old id now reads the new one, and nothing
@@ -1595,7 +1619,7 @@ INSERT INTO swifty_misses (at, user_id, phrase, outcome) VALUES (9, 'u-owner', '
         let store = Store::open(&path).unwrap();
         let scenes = store.with(crate::scenes::all).unwrap();
         let kelvin = |id: &str| scenes.iter().find(|scene| scene.id == id).unwrap().kelvin;
-        assert_eq!(store.with(user_version).unwrap(), 8);
+        assert_eq!(store.with(user_version).unwrap(), SCHEMA_VERSION);
         assert_eq!(kelvin("evening"), Some(2700));
         assert_eq!(kelvin("movie"), Some(2200));
         assert_eq!(kelvin("focus"), None, "a level the owner chose stays a colour");
@@ -1611,6 +1635,44 @@ INSERT INTO swifty_misses (at, user_id, phrase, outcome) VALUES (9, 'u-owner', '
         let fresh = Store::open(&dir.path().join("new.db")).unwrap();
         let shipped = crate::scenes::house_scenes();
         assert_eq!(fresh.with(crate::scenes::all).unwrap(), shipped);
+    }
+
+    #[test]
+    fn version_nine_only_adds_the_person_sharing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v8.db");
+        create_version(&path, 8).unwrap();
+        let before = {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "INSERT INTO device_sharing (target, level, set_at, set_by) VALUES ('plug', 'control', 1, 'owner');",
+            )
+            .unwrap();
+            table_names(&conn).unwrap()
+        };
+        assert!(!before.iter().any(|name| name == "person_sharing"));
+
+        let store = Store::open(&path).unwrap();
+        store
+            .with(|conn| -> rusqlite::Result<()> {
+                assert_eq!(user_version(conn)?, 9);
+                let after = table_names(conn)?;
+                let added: Vec<&String> = after.iter().filter(|name| !before.contains(name)).collect();
+                assert_eq!(added, ADDED_BY_V9, "nothing else is added");
+                assert!(before.iter().all(|name| after.contains(name)), "and nothing is dropped");
+                let level: String =
+                    conn.query_row("SELECT level FROM device_sharing WHERE target = 'plug'", [], |row| row.get(0))?;
+                assert_eq!(level, "control", "the device's own level stays");
+                let rows: i64 = conn.query_row("SELECT COUNT(*) FROM person_sharing", [], |row| row.get(0))?;
+                assert_eq!(rows, 0, "nobody has a level of their own yet");
+                let odd = conn.execute(
+                    "INSERT INTO person_sharing (target, user_id, level, set_at, set_by) VALUES ('tv', 'u', 'all', 0, 'x')",
+                    [],
+                );
+                assert!(odd.is_err(), "only the three levels are stored");
+                Ok(())
+            })
+            .unwrap();
     }
 
     #[test]

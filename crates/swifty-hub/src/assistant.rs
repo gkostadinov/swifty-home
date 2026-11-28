@@ -42,7 +42,7 @@ use crate::catalog;
 use crate::config::{read_secret_file, AssistantConfig, ConfigError};
 use crate::error::ApiError;
 use crate::memory::{self, Memory, Outcome, Said};
-use crate::policy::{self, Channel, Role};
+use crate::policy::{self, Channel, Who};
 use crate::rooms;
 use crate::runtime::index::DeviceIndex;
 use crate::voice::{self, Candidate, Lexicon, Resolution};
@@ -653,10 +653,10 @@ fn acts_at_once(resolution: &Resolution) -> bool {
 }
 
 /// The action lines this person may be offered.
-fn action_lines(index: &DeviceIndex, role: Role) -> String {
+fn action_lines(index: &DeviceIndex, who: Who<'_>) -> String {
     ACTIONS
         .iter()
-        .filter(|(action, _)| policy::may_run_somewhere(index, role, action))
+        .filter(|(action, _)| policy::may_run_somewhere(index, who, action))
         .map(|(action, shape)| format!("{action} {shape}"))
         .collect::<Vec<_>>()
         .join("\n")
@@ -664,7 +664,7 @@ fn action_lines(index: &DeviceIndex, role: Role) -> String {
 
 /// The rooms, and the devices of each kind Swifty can act on that this person may see,
 /// as the index has them. A device that can only be read is left out.
-fn home_lists(conn: &Connection, index: &DeviceIndex, role: Role) -> Result<String, ApiError> {
+fn home_lists(conn: &Connection, index: &DeviceIndex, who: Who<'_>) -> Result<String, ApiError> {
     let rooms = rooms::voice_index(conn)?
         .into_iter()
         .map(|room| {
@@ -679,7 +679,7 @@ fn home_lists(conn: &Connection, index: &DeviceIndex, role: Role) -> Result<Stri
     let named = |class: DeviceClass| {
         index
             .of_class(class)
-            .filter(|device| !device.capabilities.is_empty() && policy::may_see(index, role, &device.target))
+            .filter(|device| !device.capabilities.is_empty() && policy::may_see(index, who, &device.target))
             .map(|device| format!("{} = {}", device.target, device.name))
             .collect::<Vec<_>>()
             .join("; ")
@@ -697,7 +697,7 @@ fn home_lists(conn: &Connection, index: &DeviceIndex, role: Role) -> Result<Stri
     ))
 }
 
-fn instructions(index: &DeviceIndex, role: Role, lists: &str, context: &str, command: bool, notes: &str) -> String {
+fn instructions(index: &DeviceIndex, who: Who<'_>, lists: &str, context: &str, command: bool, notes: &str) -> String {
     let typed = if command {
         "The person typed this into the home's search as a command, and it matched none of its exact phrases. \
          Work out which of the actions below they most likely mean and do it. If none fits, say in one short \
@@ -715,7 +715,7 @@ fn instructions(index: &DeviceIndex, role: Role, lists: &str, context: &str, com
          themselves or the home that will help later, like a preference or a habit. Never anything secret, like a code or \
          a key, never what you just did, and at most two.\n\
          Never say something was done unless it is in \"do\". Use only these actions, exactly as written:\n{}\n{lists}\n{notes}\nRight now: {context}",
-        action_lines(index, role)
+        action_lines(index, who)
     )
 }
 
@@ -1075,7 +1075,7 @@ pub async fn answer(app: &App, actor: &Actor, request: AssistantRequest) -> Resu
 
     let notes = app.store.with(|conn| memory::notes(conn, &actor.user_id))?;
     let index = app.registry.index();
-    let lists = app.store.with(|conn| home_lists(conn, &index, actor.role))?;
+    let lists = app.store.with(|conn| home_lists(conn, &index, actor.who()))?;
     let about_home =
         !searching && !weather_asked && ((request.command && !asks) || about_the_home(&text, &lists, &lexicon));
     if !about_home && !weather_asked && assistant.agent.is_some() {
@@ -1104,7 +1104,7 @@ pub async fn answer(app: &App, actor: &Actor, request: AssistantRequest) -> Resu
     let deadline = Instant::now() + assistant.budget;
 
     let messages = home_history(
-        instructions(&index, actor.role, &lists, &request.context, request.command, &notes),
+        instructions(&index, actor.who(), &lists, &request.context, request.command, &notes),
         &request,
         &lists,
         &lexicon,
@@ -1144,6 +1144,7 @@ pub async fn answer(app: &App, actor: &Actor, request: AssistantRequest) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::policy::Role;
 
     #[test]
     fn thinking_is_never_shown_even_half_written() {
@@ -1188,7 +1189,7 @@ mod tests {
     #[test]
     fn family_is_only_offered_what_family_may_run() {
         let index = crate::runtime::index::legacy_seeded();
-        let action_lines = |role| action_lines(&index, role);
+        let action_lines = |role| action_lines(&index, Who::new(role, "someone"));
         assert!(action_lines(Role::Owner).contains("plug.power"));
         assert!(!action_lines(Role::Family).contains("plug.power"));
         assert!(action_lines(Role::Owner).contains("ac.temperature"));
@@ -1205,13 +1206,27 @@ mod tests {
             .map(|(target, instance)| DeviceEntry { target: target.to_string(), name: target.to_string(), instance })
             .collect();
         let index = with_sharing(&legacy(&entries, &[]), &[("plug-a", Sharing::Control), ("ac-a", Sharing::See)]);
-        let family = action_lines(&index, Role::Family);
+        let someone = Who::new(Role::Family, "someone");
+        let family = action_lines(&index, someone);
         assert!(family.contains("plug.power"), "{family}");
         assert!(!family.contains("ac.temperature"), "seen only: offered nothing to run");
         let dir = tempfile::tempdir().unwrap();
         let store = crate::store::Store::open(&dir.path().join("home.db")).unwrap();
-        let lists = store.with(|conn| home_lists(conn, &index, Role::Family)).unwrap();
+        let lists = store.with(|conn| home_lists(conn, &index, someone)).unwrap();
         assert!(lists.contains("Sockets: plug-a = plug-a"), "{lists}");
+
+        // A level of one's own: the air conditioner for one display, the socket
+        // taken from another.
+        let index = crate::runtime::index::with_person_sharing(
+            &index,
+            &[("ac-a", "partner", Sharing::Control), ("plug-a", "guest", Sharing::Hidden)],
+        );
+        let partner = action_lines(&index, Who::new(Role::Family, "partner"));
+        assert!(partner.contains("ac.temperature") && partner.contains("plug.power"), "{partner}");
+        let guest = Who::new(Role::Family, "guest");
+        assert!(!action_lines(&index, guest).contains("plug.power"));
+        let lists = store.with(|conn| home_lists(conn, &index, guest)).unwrap();
+        assert!(lists.contains("Sockets: \n"), "{lists}");
     }
 
     #[test]

@@ -37,6 +37,10 @@ pub struct IndexedDevice {
     pub pending: bool,
     /// How far the owner chose to share it, when the owner chose.
     pub shared: Option<Sharing>,
+    /// The levels the owner gave single people (a family member, a display's
+    /// person) for it, by person id. Each wins over [`Self::sharing`] for that
+    /// person only.
+    pub people: BTreeMap<String, Sharing>,
 }
 
 impl IndexedDevice {
@@ -53,6 +57,16 @@ impl IndexedDevice {
             return Sharing::Hidden;
         }
         self.shared.unwrap_or_else(|| Sharing::default_for(self.class))
+    }
+
+    /// How far it is shared with this person (a family member or a display's
+    /// person): the level the owner gave them, else everyone's. A device waiting
+    /// for approval is shared with nobody.
+    pub fn sharing_for(&self, person: &str) -> Sharing {
+        if self.pending {
+            return Sharing::Hidden;
+        }
+        self.people.get(person).copied().unwrap_or_else(|| self.sharing())
     }
 }
 
@@ -109,6 +123,12 @@ impl DeviceIndex {
     /// index does not know is hidden.
     pub fn sharing(&self, target: &str) -> Sharing {
         self.get(target).map_or(Sharing::Hidden, IndexedDevice::sharing)
+    }
+
+    /// How far this device is shared with this person: their own level, else
+    /// everyone's. One the index does not know is hidden.
+    pub fn sharing_for(&self, target: &str, person: &str) -> Sharing {
+        self.get(target).map_or(Sharing::Hidden, |device| device.sharing_for(person))
     }
 
     pub fn len(&self) -> usize {
@@ -181,6 +201,7 @@ pub fn build(instances: &[Arc<Instance>], devices: &[StoredDevice]) -> DeviceInd
             audience: Audience::Owner,
             pending: stored.pending,
             shared: stored.sharing,
+            people: stored.people.clone(),
         };
         device.audience = device.sharing().audience();
         Some(device)
@@ -188,7 +209,7 @@ pub fn build(instances: &[Arc<Instance>], devices: &[StoredDevice]) -> DeviceInd
 }
 
 #[cfg(test)]
-pub(crate) use fixture::{legacy, legacy_seeded, with_sharing, DeviceEntry};
+pub(crate) use fixture::{legacy, legacy_seeded, with_person_sharing, with_sharing, DeviceEntry};
 
 /// Today's house for the hub's own unit tests, which cannot store devices: the
 /// twenty devices the mock plugin's legacy house has, each under an instance
@@ -329,6 +350,7 @@ pub(crate) mod fixture {
             audience: class.default_audience(),
             pending,
             shared: None,
+            people: BTreeMap::new(),
         })
     }
 
@@ -348,6 +370,16 @@ pub(crate) mod fixture {
             if let Some((_, level)) = choices.iter().find(|(target, _)| *target == device.target) {
                 device.shared = Some(*level);
                 device.audience = device.sharing().audience();
+            }
+            device
+        }))
+    }
+
+    /// The same index with these levels given to single people: (target, person, level).
+    pub fn with_person_sharing(index: &DeviceIndex, choices: &[(&str, &str, Sharing)]) -> DeviceIndex {
+        DeviceIndex::new(index.all().cloned().map(|mut device| {
+            for (_, person, level) in choices.iter().filter(|(target, _, _)| *target == device.target) {
+                device.people.insert(person.to_string(), *level);
             }
             device
         }))
@@ -582,6 +614,7 @@ mod tests {
             origin,
             pending,
             sharing: None,
+            people: BTreeMap::new(),
         }
     }
 
@@ -665,5 +698,28 @@ mod tests {
         assert_eq!(index.sharing("waiting"), Sharing::Hidden, "nothing waiting for approval is shared");
         assert!(!index.family_may_see("waiting"));
         assert_eq!(index.sharing("ghost"), Sharing::Hidden, "nor anything the index does not know");
+    }
+
+    #[test]
+    fn a_persons_own_level_wins_for_them_only() {
+        let mut devices = vec![
+            stored("lamp", "one", "lamp", Origin::Config, false),
+            stored("hall", "one", "found-3", Origin::Adopted, false),
+            stored("waiting", "one", "found-2", Origin::Adopted, true),
+        ];
+        devices[0].people.insert("guest".to_string(), Sharing::Hidden);
+        devices[1].sharing = Some(Sharing::Hidden);
+        devices[1].people.insert("partner".to_string(), Sharing::Control);
+        devices[2].people.insert("partner".to_string(), Sharing::Control);
+        let index = build(&[loaded("one", &devices)], &devices);
+
+        assert_eq!(index.sharing_for("lamp", "guest"), Sharing::Hidden, "narrower for one");
+        assert_eq!(index.sharing_for("lamp", "partner"), Sharing::Control, "everyone else as before");
+        assert_eq!(index.sharing_for("hall", "partner"), Sharing::Control, "wider for one");
+        assert_eq!(index.sharing_for("hall", "guest"), Sharing::Hidden);
+        assert_eq!(index.sharing("hall"), Sharing::Hidden, "the device's own level is unchanged");
+        assert_eq!(index.get("hall").unwrap().audience, Audience::Owner);
+        assert_eq!(index.sharing_for("waiting", "partner"), Sharing::Hidden, "nothing waiting is shared");
+        assert_eq!(index.sharing_for("ghost", "partner"), Sharing::Hidden);
     }
 }

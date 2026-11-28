@@ -152,7 +152,7 @@ fn home_and_the_wall_pick_a_room_and_the_pinned_tile_is_gone() {
     for id in ["id=\"roompick\"", "id=\"wall-roompick\""] {
         assert!(html.contains(id), "{id}");
     }
-    assert_eq!(html.matches("role=\"radiogroup\"").count(), 2);
+    assert_eq!(html.matches("role=\"radiogroup\" aria-label=\"Which lights\"").count(), 2);
     assert!(html.contains("store.get('home-room',null)"), "remembered on this device");
     assert!(html.contains("wireTile($('#t-lights'),'lights',pickedRoom)"), "the Home tile follows the pick");
     assert!(html.contains("wireTile($('#w-lights'),'lights',pickedRoom)"), "the wall tile follows the pick");

@@ -43,6 +43,7 @@ fn stored(target: &str, instance: &str, local_id: &str, class: DeviceClass) -> S
         origin: Origin::Config,
         pending: false,
         sharing: None,
+        people: Default::default(),
     }
 }
 

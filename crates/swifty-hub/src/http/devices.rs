@@ -11,6 +11,8 @@
 //! A computer (a class that needs approval) is stored pending instead, and is
 //! approved and removed with the critical machine actions, never here.
 
+use std::collections::BTreeMap;
+
 use axum::extract::{MatchedPath, Path, State};
 use axum::http::StatusCode;
 use axum::middleware;
@@ -34,7 +36,7 @@ use crate::app::App;
 use crate::catalog::validate_label;
 use crate::error::ApiError;
 use crate::inventory::{self, Light};
-use crate::policy::{self, Role};
+use crate::policy::{self, Who};
 use crate::runtime::{Availability, StoredDevice};
 use crate::sharing::Sharing;
 
@@ -106,7 +108,8 @@ pub struct Device {
     /// The instance of that plugin it belongs to.
     pub instance: String,
     /// Who may see it: `family` when it is shared with family members and wall
-    /// displays at all, else `owner`.
+    /// displays at all, else `owner`. For anyone but the owner it is always
+    /// `family`, since they are only listed what is shared with them.
     pub audience: Audience,
     /// Whether it can be used now.
     pub enabled: bool,
@@ -120,6 +123,12 @@ pub struct Device {
     /// owner only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sharing_default: Option<Sharing>,
+    /// The levels single people have for it, by person id (a family member's, or
+    /// the `user_id` of a display), each winning over `sharing` for that person.
+    /// Only people with a level of their own; for the owner only.
+    /// `PUT /devices/{target}/sharing/{person}` changes them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sharing_by_person: Option<BTreeMap<String, Sharing>>,
 }
 
 /// Every active device this person may see, in target order, with what the index
@@ -132,17 +141,17 @@ pub struct Device {
     responses((status = 200, body = Devices))
 )]
 async fn devices_list(State(app): State<App>, Authed(session): Authed) -> Result<Json<Devices>, ApiError> {
-    let role = session.person.role;
+    let who = Who::from(&session.person);
     let index = app.registry.index();
     let devices = index
         .active()
-        .filter(|device| policy::may_see(&index, role, &device.target))
+        .filter(|device| policy::may_see(&index, who, &device.target))
         .map(|device| {
             let (enabled, reason) = match app.registry.availability(&device.target) {
                 Availability::Disabled(reason) => (false, Some(reason)),
                 Availability::Enabled => (true, None),
             };
-            let owner = role == Role::Owner;
+            let owner = who.is_owner();
             Device {
                 target: device.target.clone(),
                 name: device.name.clone(),
@@ -150,11 +159,12 @@ async fn devices_list(State(app): State<App>, Authed(session): Authed) -> Result
                 capabilities: device.capabilities.clone(),
                 plugin: device.plugin,
                 instance: device.instance.clone(),
-                audience: device.audience,
+                audience: if owner { device.audience } else { device.sharing_for(who.person).audience() },
                 enabled,
                 reason,
                 sharing: owner.then(|| device.sharing()),
                 sharing_default: owner.then(|| Sharing::default_for(device.class)),
+                sharing_by_person: owner.then(|| device.people.clone()),
             }
         })
         .collect();
@@ -210,11 +220,11 @@ pub struct States {
     responses((status = 200, body = States))
 )]
 async fn state_all(State(app): State<App>, Authed(session): Authed) -> Result<Json<States>, ApiError> {
-    let role = session.person.role;
+    let who = Who::from(&session.person);
     let index = app.registry.index();
     let targets = index
         .active()
-        .filter(|device| policy::may_see(&index, role, &device.target))
+        .filter(|device| policy::may_see(&index, who, &device.target))
         .map(|device| device.target.clone())
         .collect();
     let devices = actions::read_many(&app, targets).await;
@@ -242,7 +252,7 @@ async fn state_one(
     // A family member is refused anything the index does not show them, whether it
     // exists or not, so a refusal says nothing about what exists.
     let index = app.registry.index();
-    if !policy::may_see(&index, session.person.role, &target) {
+    if !policy::may_see(&index, (&session.person).into(), &target) {
         return Err(refuse_owner_only(&app, route.as_str(), &session));
     }
     if index.get(&target).is_none_or(|device| device.pending) {

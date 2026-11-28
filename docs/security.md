@@ -36,17 +36,23 @@ and, just as plainly, what does not. To report a problem, see
   deliberately opened to family. Family are not shown what they cannot use.
 - **Sharing, device by device.** The owner can change that per device, under
   **More → Sharing** or on the device's page: *hidden* (not listed, not read),
-  *see* (listed and read, nothing runs) or *control* (its actions run too). Family
-  members and wall displays share one setting, because a display acts as family and
-  anyone in front of it can use what it can. *Control* never reaches an action that
+  *see* (listed and read, nothing runs) or *control* (its actions run too). That
+  level is for everyone who is not the owner: family members and wall displays alike,
+  because a display acts as family and anyone in front of it can use what it can. On
+  top of it the owner may give one family member, or one paired display, a level of
+  their own for a device, wider or narrower (each display is a person of its own, so a
+  board with a display per profile can show each profile something different). It wins
+  for that person only; everyone else keeps the device's level, and it goes when the
+  person is removed or the display revoked. *Control* never reaches an action that
   needs a passkey step-up, nor one a plugin added: those stay the owner's whatever is
   shared, and a display never runs a tier 3 action at all. A tier 2 action still needs
   its confirmation. Without a choice, each device keeps its class's default above, so
   nothing changes until the owner shares something. The device list, the state, the
   catalog, events, Swifty's offers and every action route read the level from the
-  same device index, so they cannot disagree; a house-wide action (a room, a scene,
-  all lights) from family skips a device that is not shared with *control*. Each
-  change is audited as `device.sharing`, and only the owner can make it.
+  same device index, through one policy that is always asked about a person rather
+  than a role, so they cannot disagree; a house-wide action (a room, a scene, all
+  lights) from family skips a device that is not shared with that person with
+  *control*. Each change is audited as `device.sharing`, and only the owner can make it.
 - **Sessions** live on the server, behind an opaque random id stored hashed, in a
   `__Host-` cookie that is `HttpOnly`, `Secure` and `SameSite=Strict`. A session
   lasts at most 8 hours and locks after 30 idle minutes (configurable, never longer).

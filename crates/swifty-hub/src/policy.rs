@@ -7,7 +7,7 @@ use serde::Serialize;
 use swifty_plugin_api::Tier;
 
 use crate::catalog::{self, ActionDef, Step};
-use crate::runtime::index::{DeviceIndex, IndexedDevice};
+use crate::runtime::index::DeviceIndex;
 use crate::sharing::Sharing;
 
 /// A single-use confirmation for a tier 2 action lasts this long.
@@ -40,6 +40,43 @@ impl Role {
         } else {
             Role::Family
         }
+    }
+}
+
+/// Who is asking, as far as the policy cares: the role, and which person. Each
+/// family member and each wall display is a person of its own, and the owner may
+/// give one of them a level of their own for a device, wider or narrower than
+/// everyone's. Every check below reads that person's level, so there is no way to
+/// ask the policy about a role alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Who<'a> {
+    pub role: Role,
+    /// The person id: a family member's, a display's own, or the owner's.
+    pub person: &'a str,
+}
+
+impl<'a> Who<'a> {
+    pub fn new(role: Role, person: &'a str) -> Self {
+        Self { role, person }
+    }
+
+    pub fn is_owner(self) -> bool {
+        self.role == Role::Owner
+    }
+
+    /// How far this device is shared with this person. The owner has everything.
+    fn level(self, index: &DeviceIndex, target: &str) -> Sharing {
+        if self.is_owner() {
+            Sharing::Control
+        } else {
+            index.sharing_for(target, self.person)
+        }
+    }
+}
+
+impl<'a> From<&'a crate::sessions::Person> for Who<'a> {
+    fn from(person: &'a crate::sessions::Person) -> Self {
+        Who::new(person.role, &person.user_id)
     }
 }
 
@@ -81,11 +118,11 @@ const FAMILY_GROUP: &str = "all_bulbs";
 
 /// Whether this person may read this device or see it listed. A family member (and
 /// a wall display, which acts as one) sees every device the owner shares with them,
-/// seen or controlled. Without a choice of the owner's that goes by each device's
-/// class: lights, music, TV, pets and the camera. Anything the index does not know
-/// is not seen.
-pub fn may_see(index: &DeviceIndex, role: Role, target: &str) -> bool {
-    role == Role::Owner || index.family_may_see(target) || target == FAMILY_GROUP
+/// seen or controlled: by a level of their own, else the device's. Without a choice
+/// of the owner's that goes by each device's class: lights, music, TV, pets and the
+/// camera. Anything the index does not know is not seen.
+pub fn may_see(index: &DeviceIndex, who: Who<'_>, target: &str) -> bool {
+    who.is_owner() || who.level(index, target) >= Sharing::See || target == FAMILY_GROUP
 }
 
 /// Whether this person may run this action on this target at all. Checked on the
@@ -93,15 +130,17 @@ pub fn may_see(index: &DeviceIndex, role: Role, target: &str) -> bool {
 /// catalog for what it lists.
 ///
 /// A family member runs an action aimed at a device of the kind it is for only when
-/// the device is shared with [`Sharing::Control`], the action is the catalog's own
-/// (not one a plugin added) and it does not need a passkey step-up. Anything else
-/// is owner-only unless it is one of the house-wide [`FAMILY_ACTIONS`].
-pub fn may_run(index: &DeviceIndex, role: Role, action: &str, target: &str) -> bool {
-    match role {
+/// the device is shared with them with [`Sharing::Control`], the action is the
+/// catalog's own (not one a plugin added) and it does not need a passkey step-up.
+/// Anything else is owner-only unless it is one of the house-wide [`FAMILY_ACTIONS`].
+pub fn may_run(index: &DeviceIndex, who: Who<'_>, action: &str, target: &str) -> bool {
+    match who.role {
         Role::Owner => true,
-        Role::Family if action == "state.read" => may_see(index, role, target),
+        Role::Family if action == "state.read" => may_see(index, who, target),
         Role::Family => match (catalog::find(action), index.get(target)) {
-            (Some(def), Some(device)) if def.targets.class() == Some(device.class) => shared_to_run(def, device),
+            (Some(def), Some(device)) if def.targets.class() == Some(device.class) => {
+                shared_to_run(def, device.sharing_for(who.person))
+            }
             _ => FAMILY_ACTIONS.contains(&action),
         },
     }
@@ -110,34 +149,34 @@ pub fn may_run(index: &DeviceIndex, role: Role, action: &str, target: &str) -> b
 /// Whether this person may run this action on anything now: house-wide, or on a
 /// device it is for. What Swifty offers a family member follows this, so a socket
 /// the owner shares is one it can switch.
-pub fn may_run_somewhere(index: &DeviceIndex, role: Role, action: &str) -> bool {
-    may_run(index, role, action, "-")
+pub fn may_run_somewhere(index: &DeviceIndex, who: Who<'_>, action: &str) -> bool {
+    may_run(index, who, action, "-")
         || catalog::find(action).is_some_and(|def| {
             def.targets.class().is_some()
-                && def.admitted(index).iter().any(|target| may_run(index, role, action, target))
+                && def.admitted(index).iter().any(|target| may_run(index, who, action, target))
         })
 }
 
-/// Whether everyone but the owner may run this action on this device. With nothing
-/// chosen, a device of the family's classes is controlled, and the catalog's own
-/// actions on those classes that need no step-up are exactly what the family could
-/// always run on them.
-fn shared_to_run(def: &ActionDef, device: &IndexedDevice) -> bool {
-    device.sharing() == Sharing::Control && def.tier != Tier::Critical && !def.is_custom()
+/// Whether someone other than the owner, with a device shared this far, may run this
+/// action on it. With nothing chosen, a device of the family's classes is
+/// controlled, and the catalog's own actions on those classes that need no step-up
+/// are exactly what the family could always run on them.
+fn shared_to_run(def: &ActionDef, level: Sharing) -> bool {
+    level == Sharing::Control && def.tier != Tier::Critical && !def.is_custom()
 }
 
 /// Whether this person may have a step of a house-wide action (a room, a scene,
 /// every light) reach this device: the owner always, anyone else only when it is
-/// shared with control. "All lights off" from a family member leaves alone a light
-/// the owner hid or shares to be seen only.
-pub fn may_reach(index: &DeviceIndex, role: Role, target: &str) -> bool {
-    role == Role::Owner || index.sharing(target) == Sharing::Control
+/// shared with them with control. "All lights off" from a family member leaves alone
+/// a light the owner hid from them or shares to be seen only.
+pub fn may_reach(index: &DeviceIndex, who: Who<'_>, target: &str) -> bool {
+    who.level(index, target) == Sharing::Control
 }
 
 /// The steps of a plan this person may have run: for the owner all of them, for
-/// anyone else those on devices shared with control.
-pub fn reachable_steps(index: &DeviceIndex, role: Role, steps: Vec<Step>) -> Vec<Step> {
-    steps.into_iter().filter(|step| may_reach(index, role, &step.target)).collect()
+/// anyone else those on devices shared with them with control.
+pub fn reachable_steps(index: &DeviceIndex, who: Who<'_>, steps: Vec<Step>) -> Vec<Step> {
+    steps.into_iter().filter(|step| may_reach(index, who, &step.target)).collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -231,6 +270,10 @@ mod tests {
     use super::*;
     use crate::runtime::index::{self, fixture::DEVICES, DeviceEntry};
 
+    /// A family member with no level of their own anywhere, and the owner.
+    const FAMILY: Who<'static> = Who { role: Role::Family, person: "family-member" };
+    const OWNER: Who<'static> = Who { role: Role::Owner, person: "owner" };
+
     #[test]
     fn tiers_map_to_flows() {
         assert_eq!(flow(Tier::Read), Flow::Direct);
@@ -285,7 +328,7 @@ mod tests {
             ("speaker.night", "sonos"),
             ("tv.key", "tv"),
         ] {
-            assert!(may_run(Role::Family, action, target), "{action} {target}");
+            assert!(may_run(FAMILY, action, target), "{action} {target}");
         }
         for (action, target) in [
             ("vm.start", "vm100"),
@@ -306,8 +349,8 @@ mod tests {
             ("state.read", "all_vms"),
             ("something.new", "x"),
         ] {
-            assert!(!may_run(Role::Family, action, target), "{action} {target}");
-            assert!(may_run(Role::Owner, action, target), "{action} {target}");
+            assert!(!may_run(FAMILY, action, target), "{action} {target}");
+            assert!(may_run(OWNER, action, target), "{action} {target}");
         }
     }
 
@@ -315,13 +358,13 @@ mod tests {
     fn family_sees_what_the_index_says_is_for_the_family() {
         let index = house();
         for target in ["bulb1", "all_bulbs", "hue", "hue-1", "wiz-aabbccddeeff", "sonos", "sub", "tv", "camera"] {
-            assert!(may_see(&index, Role::Family, target), "{target}");
+            assert!(may_see(&index, FAMILY, target), "{target}");
         }
         for target in ["vm100", "all_vms", "host", "printer", "collector", "plex", "router", "wiz-aabbccddeeee", "-"] {
-            assert!(!may_see(&index, Role::Family, target), "{target}");
-            assert!(may_see(&index, Role::Owner, target), "{target}");
+            assert!(!may_see(&index, FAMILY, target), "{target}");
+            assert!(may_see(&index, OWNER, target), "{target}");
         }
-        assert!(!may_see(&DeviceIndex::default(), Role::Family, "bulb1"), "nothing the index lacks");
+        assert!(!may_see(&DeviceIndex::default(), FAMILY, "bulb1"), "nothing the index lacks");
     }
 
     /// The house with two sockets and two air conditioners beside it, nothing shared.
@@ -352,18 +395,18 @@ mod tests {
         for def in catalog::all() {
             for target in &targets {
                 assert_eq!(
-                    may_run(&index, Role::Family, def.id, target),
+                    may_run(&index, FAMILY, def.id, target),
                     before(&index, def.id, target),
                     "{} {target}",
                     def.id
                 );
-                assert!(may_run(&index, Role::Owner, def.id, target));
+                assert!(may_run(&index, OWNER, def.id, target));
                 checked += 1;
             }
         }
         for target in &targets {
             let saw = before(&index, "state.read", target);
-            assert_eq!(may_see(&index, Role::Family, target), saw, "{target}");
+            assert_eq!(may_see(&index, FAMILY, target), saw, "{target}");
         }
         assert!(checked > 1000, "{checked}");
     }
@@ -374,23 +417,23 @@ mod tests {
             &house_with_sockets(),
             &[("plug-a", Sharing::Control), ("ac-a", Sharing::Control), ("plug-b", Sharing::See)],
         );
-        let family = |action, target| may_run(&index, Role::Family, action, target);
+        let family = |action, target| may_run(&index, FAMILY, action, target);
         assert!(family("plug.power", "plug-a"));
         for action in ["ac.power", "ac.mode", "ac.temperature", "ac.fan", "state.read"] {
             assert!(family(action, "ac-a"), "{action}");
         }
-        assert!(may_see(&index, Role::Family, "plug-b") && family("state.read", "plug-b"), "seen");
+        assert!(may_see(&index, FAMILY, "plug-b") && family("state.read", "plug-b"), "seen");
         assert!(!family("plug.power", "plug-b"), "seen only: nothing runs");
-        assert!(!may_see(&index, Role::Family, "ac-b") && !family("ac.power", "ac-b"), "ac-b is not shared");
+        assert!(!may_see(&index, FAMILY, "ac-b") && !family("ac.power", "ac-b"), "ac-b is not shared");
         // The action has to be for the kind of device it names.
         assert!(!family("plug.power", "ac-a"));
-        assert!(may_run_somewhere(&index, Role::Family, "plug.power"));
-        assert!(may_run_somewhere(&index, Role::Family, "ac.temperature"));
+        assert!(may_run_somewhere(&index, FAMILY, "plug.power"));
+        assert!(may_run_somewhere(&index, FAMILY, "ac.temperature"));
         let unshared = house_with_sockets();
-        assert!(!may_run_somewhere(&unshared, Role::Family, "plug.power"));
-        assert!(!may_run_somewhere(&unshared, Role::Family, "ac.temperature"));
-        assert!(may_run_somewhere(&unshared, Role::Family, "light.power"));
-        assert!(may_run_somewhere(&unshared, Role::Owner, "vm.stop"));
+        assert!(!may_run_somewhere(&unshared, FAMILY, "plug.power"));
+        assert!(!may_run_somewhere(&unshared, FAMILY, "ac.temperature"));
+        assert!(may_run_somewhere(&unshared, FAMILY, "light.power"));
+        assert!(may_run_somewhere(&unshared, OWNER, "vm.stop"));
     }
 
     #[test]
@@ -404,7 +447,7 @@ mod tests {
                 ("printer", Sharing::Control),
             ],
         );
-        let family = |action, target| may_run(&index, Role::Family, action, target);
+        let family = |action, target| may_run(&index, FAMILY, action, target);
         // Shared explicitly: the printer's own actions, its emergency stop included,
         // and starting a computer, which is not critical.
         for (action, target) in
@@ -425,7 +468,7 @@ mod tests {
             assert!(!family(action, target), "{action} {target}");
         }
         // Unshared, the printer stays the owner's, emergency stop and all.
-        assert!(!may_run(&house_with_sockets(), Role::Family, "print.estop", "printer"));
+        assert!(!may_run(&house_with_sockets(), FAMILY, "print.estop", "printer"));
     }
 
     #[test]
@@ -434,14 +477,14 @@ mod tests {
             &house_with_sockets(),
             &[("bulb1", Sharing::Hidden), ("tv", Sharing::See), ("camera", Sharing::Hidden)],
         );
-        let family = |action, target| may_run(&index, Role::Family, action, target);
-        assert!(!may_see(&index, Role::Family, "bulb1") && !family("state.read", "bulb1"));
+        let family = |action, target| may_run(&index, FAMILY, action, target);
+        assert!(!may_see(&index, FAMILY, "bulb1") && !family("state.read", "bulb1"));
         assert!(!family("light.power", "bulb1") && !family("light.brightness", "bulb1"));
         assert!(family("light.power", "bulb2"), "the other lights are as they were");
-        assert!(may_see(&index, Role::Family, "tv") && !family("tv.power", "tv") && !family("tv.key", "tv"));
-        assert!(!may_see(&index, Role::Family, "camera"));
+        assert!(may_see(&index, FAMILY, "tv") && !family("tv.power", "tv") && !family("tv.key", "tv"));
+        assert!(!may_see(&index, FAMILY, "camera"));
         assert!(family("lights.power", "all_bulbs") && family("room.power", "abc"), "house-wide actions remain");
-        assert!(may_run(&index, Role::Owner, "light.power", "bulb1") && may_see(&index, Role::Owner, "bulb1"));
+        assert!(may_run(&index, OWNER, "light.power", "bulb1") && may_see(&index, OWNER, "bulb1"));
     }
 
     #[test]
@@ -457,8 +500,104 @@ mod tests {
                 .to_vec()
         };
         let targets = |steps: Vec<Step>| steps.into_iter().map(|step| step.target).collect::<Vec<_>>();
-        assert_eq!(targets(reachable_steps(&index, Role::Family, steps())), ["bulb1", "bulb4", "plug-a"]);
-        assert_eq!(targets(reachable_steps(&index, Role::Owner, steps())).len(), 7);
+        assert_eq!(targets(reachable_steps(&index, FAMILY, steps())), ["bulb1", "bulb4", "plug-a"]);
+        assert_eq!(targets(reachable_steps(&index, OWNER, steps())).len(), 7);
+    }
+
+    /// Each catalog action on each target, as this person may run, see and reach it.
+    fn everything(index: &DeviceIndex, who: Who<'_>) -> Vec<(String, String, bool, bool, bool)> {
+        let mut targets: Vec<String> = index.all().map(|device| device.target.clone()).collect();
+        targets.extend(["all_bulbs", "all_vms", "-", "ghost", "new", "evening", "movie"].map(str::to_string));
+        let mut out = Vec::new();
+        for def in catalog::all() {
+            for target in &targets {
+                out.push((
+                    def.id.to_string(),
+                    target.clone(),
+                    may_run(index, who, def.id, target),
+                    may_see(index, who, target),
+                    may_reach(index, who, target),
+                ));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn without_a_level_of_their_own_a_person_has_exactly_the_devices_level() {
+        let shared = index::with_sharing(
+            &house_with_sockets(),
+            &[("plug-a", Sharing::Control), ("bulb2", Sharing::Hidden), ("tv", Sharing::See)],
+        );
+        // Levels for two other people, wider and narrower, on the same devices.
+        let others = index::with_person_sharing(
+            &shared,
+            &[
+                ("plug-b", "partner", Sharing::Control),
+                ("bulb1", "guest", Sharing::Hidden),
+                ("plug-a", "guest", Sharing::See),
+                ("vm100", "partner", Sharing::Control),
+            ],
+        );
+        let before = everything(&shared, FAMILY);
+        assert_eq!(everything(&others, FAMILY), before, "a family member with no level of their own");
+        let display = Who::new(Role::Family, "hall-display");
+        assert_eq!(everything(&others, display), before, "a display with no level of its own");
+        assert_eq!(everything(&others, OWNER), everything(&shared, OWNER), "the owner, as ever");
+        assert!(before.len() > 1000, "{}", before.len());
+        // And with nothing chosen at all, still what the family always had.
+        let plain = house_with_sockets();
+        assert_eq!(everything(&index::with_person_sharing(&plain, &[]), FAMILY), everything(&plain, FAMILY));
+    }
+
+    #[test]
+    fn a_persons_own_level_widens_or_narrows_for_them_only() {
+        use swifty_plugin_api::Op;
+        let index = index::with_person_sharing(
+            &house_with_sockets(),
+            &[
+                ("plug-a", "partner", Sharing::Control),
+                ("ac-a", "partner", Sharing::See),
+                ("bulb1", "guest", Sharing::Hidden),
+                ("tv", "guest", Sharing::See),
+                ("vm100", "partner", Sharing::Control),
+                ("host", "partner", Sharing::Control),
+            ],
+        );
+        let partner = Who::new(Role::Family, "partner");
+        let guest = Who::new(Role::Family, "guest");
+
+        // Wider: a socket nobody else has, and an air conditioner to look at.
+        assert!(may_see(&index, partner, "plug-a") && may_run(&index, partner, "plug.power", "plug-a"));
+        assert!(!may_see(&index, guest, "plug-a") && !may_run(&index, guest, "plug.power", "plug-a"));
+        assert!(!may_see(&index, FAMILY, "plug-a"));
+        assert!(may_see(&index, partner, "ac-a") && !may_run(&index, partner, "ac.power", "ac-a"), "seen only");
+        assert!(may_run_somewhere(&index, partner, "plug.power"));
+        assert!(!may_run_somewhere(&index, guest, "plug.power") && !may_run_somewhere(&index, FAMILY, "plug.power"));
+
+        // Narrower: a light and the TV the guest's display does not get.
+        assert!(!may_see(&index, guest, "bulb1") && !may_run(&index, guest, "light.power", "bulb1"));
+        assert!(!may_run(&index, guest, "state.read", "bulb1"));
+        assert!(may_run(&index, guest, "light.power", "bulb2"), "the other lights are as they were");
+        assert!(may_see(&index, guest, "tv") && !may_run(&index, guest, "tv.power", "tv"));
+        assert!(may_run(&index, partner, "light.power", "bulb1") && may_run(&index, partner, "tv.power", "tv"));
+
+        // Control for one person still never reaches a step-up or a plugin's own action.
+        assert!(may_run(&index, partner, "vm.start", "vm100"));
+        for (action, target) in [("vm.stop", "vm100"), ("console.open", "vm100"), ("host.reboot", "host")] {
+            assert!(!may_run(&index, partner, action, target), "{action} {target}");
+        }
+
+        // A house-wide action from each reaches only what each controls.
+        let steps = || {
+            ["bulb1", "bulb2", "plug-a", "tv"]
+                .map(|target| Step { target: target.to_string(), op: Op::LightPower { on: false } })
+                .to_vec()
+        };
+        let targets = |steps: Vec<Step>| steps.into_iter().map(|step| step.target).collect::<Vec<_>>();
+        assert_eq!(targets(reachable_steps(&index, guest, steps())), ["bulb2"]);
+        assert_eq!(targets(reachable_steps(&index, partner, steps())), ["bulb1", "bulb2", "plug-a", "tv"]);
+        assert_eq!(targets(reachable_steps(&index, FAMILY, steps())), ["bulb1", "bulb2", "tv"]);
     }
 
     #[test]

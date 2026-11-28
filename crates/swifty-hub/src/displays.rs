@@ -290,6 +290,7 @@ pub fn revoke(conn: &Connection, now: i64, id: &str) -> rusqlite::Result<Option<
         .optional()?;
     if let Some((_, _, user_id)) = &revoked {
         conn.execute("UPDATE users SET removed_at = ?1 WHERE id = ?2 AND removed_at IS NULL", params![now, user_id])?;
+        crate::sharing::forget_person(conn, user_id)?;
     }
     Ok(revoked)
 }

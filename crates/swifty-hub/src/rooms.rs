@@ -12,7 +12,7 @@ use swifty_plugin_api::{CapKind, DeviceClass, Op, WHITE_KELVIN_MAX, WHITE_KELVIN
 use crate::catalog::{brightness_op, kelvin, movie_tv, validate_label, within_reach, Step};
 use crate::crypto::random_id;
 use crate::error::ApiError;
-use crate::policy::{may_see, Role};
+use crate::policy::{may_see, Who};
 use crate::runtime::index::DeviceIndex;
 use crate::voice;
 
@@ -128,7 +128,7 @@ fn scenes_of(conn: &Connection, id: &str) -> Result<Vec<SceneView>, ApiError> {
 }
 
 /// Every room, showing only the devices this person may see.
-pub fn list(conn: &Connection, index: &DeviceIndex, role: Role) -> Result<Vec<RoomView>, ApiError> {
+pub fn list(conn: &Connection, index: &DeviceIndex, who: Who<'_>) -> Result<Vec<RoomView>, ApiError> {
     let mut statement = conn.prepare("SELECT id, name, position FROM rooms ORDER BY position ASC, name ASC")?;
     let rows: Vec<(String, String, i64)> =
         statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
@@ -136,7 +136,7 @@ pub fn list(conn: &Connection, index: &DeviceIndex, role: Role) -> Result<Vec<Ro
     for (id, name, position) in rows {
         let members = room_targets(conn, &id)?
             .into_iter()
-            .filter(|target| may_see(index, role, target))
+            .filter(|target| may_see(index, who, target))
             .map(|target| {
                 let name = index.get(&target).map_or_else(|| target.clone(), |device| device.name.clone());
                 RoomDevice { target, name }
@@ -148,8 +148,8 @@ pub fn list(conn: &Connection, index: &DeviceIndex, role: Role) -> Result<Vec<Ro
     Ok(out)
 }
 
-pub fn get(conn: &Connection, index: &DeviceIndex, role: Role, id: &str) -> Result<RoomView, ApiError> {
-    list(conn, index, role)?.into_iter().find(|room| room.id == id).ok_or_else(unknown_room)
+pub fn get(conn: &Connection, index: &DeviceIndex, who: Who<'_>, id: &str) -> Result<RoomView, ApiError> {
+    list(conn, index, who)?.into_iter().find(|room| room.id == id).ok_or_else(unknown_room)
 }
 
 pub fn create(conn: &Connection, now: i64, name: &str) -> Result<String, ApiError> {

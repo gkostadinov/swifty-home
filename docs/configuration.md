@@ -117,7 +117,9 @@ sudo swifty config import site.toml
 `import` checks every integration with its plugin first and refuses a plugin this
 build does not have. An integration it changes is connected anew by a running hub within
 a second or two. A device's `sharing` (`hidden`, `see` or `control`) sits under its
-`[[device]]`, beside its name and notes. A `[[scene]]` may give `kelvin` (2200 to 6500)
+`[[device]]`, beside its name and notes. A level given to one family member or one
+display is not in the file: it names people and displays of this hub, which another
+hub does not have. A `[[scene]]` may give `kelvin` (2200 to 6500)
 to make it a white scene, or `kelvin = 0` for a colour scene; a light's own level may
 give `kelvin` too. `--prune` also removes the integrations, names
 and notes the file does not list, and puts a device whose sharing it does not list back

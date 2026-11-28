@@ -103,6 +103,7 @@ pub fn remove_family(conn: &Connection, now: i64, id: &str) -> rusqlite::Result<
         params![now, id],
     )?;
     conn.execute("UPDATE credentials SET revoked_at = ?1 WHERE user_id = ?2 AND revoked_at IS NULL", params![now, id])?;
+    crate::sharing::forget_person(conn, id)?;
     conn.execute(
         "UPDATE sessions SET ended_at = ?1, end_reason = 'user_removed'
          WHERE ended_at IS NULL AND credential_id IN (SELECT id FROM credentials WHERE user_id = ?2)",

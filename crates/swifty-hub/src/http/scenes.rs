@@ -29,7 +29,7 @@ use crate::app::App;
 use crate::catalog::validate_label;
 use crate::error::ApiError;
 use crate::events::Event;
-use crate::policy::{self, Role};
+use crate::policy::{self, Who};
 use crate::runtime::DeviceIndex;
 use crate::scenes::{self, Scene, SceneOverride};
 
@@ -91,11 +91,11 @@ fn invalid(message: impl Into<String>) -> ApiError {
 
 /// The scene as this person may see it: a family member is not told of a level
 /// for a device the index does not show them.
-fn view(scene: Scene, index: &DeviceIndex, role: Role) -> Scene {
-    if role == Role::Owner {
+fn view(scene: Scene, index: &DeviceIndex, who: Who<'_>) -> Scene {
+    if who.is_owner() {
         return scene;
     }
-    let overrides = scene.overrides.into_iter().filter(|level| policy::may_see(index, role, &level.target)).collect();
+    let overrides = scene.overrides.into_iter().filter(|level| policy::may_see(index, who, &level.target)).collect();
     Scene { overrides, ..scene }
 }
 
@@ -123,8 +123,8 @@ pub struct OneScene {
 )]
 async fn scenes_list(State(app): State<App>, Authed(session): Authed) -> Result<Json<Scenes>, ApiError> {
     let index = app.registry.index();
-    let role = session.person.role;
-    let scenes: Vec<Scene> = app.store.with(scenes::all)?.into_iter().map(|scene| view(scene, &index, role)).collect();
+    let who = Who::from(&session.person);
+    let scenes: Vec<Scene> = app.store.with(scenes::all)?.into_iter().map(|scene| view(scene, &index, who)).collect();
     Ok(Json(Scenes { scenes }))
 }
 

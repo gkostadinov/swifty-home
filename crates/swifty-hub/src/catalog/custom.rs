@@ -282,6 +282,7 @@ pub(crate) mod tests {
             audience: class.default_audience(),
             pending: false,
             shared: None,
+            people: Default::default(),
         }
     }
 
@@ -380,8 +381,8 @@ pub(crate) mod tests {
         assert!(find("light.power").unwrap().admits(&index, "gadget").is_err(), "a light that cannot be switched");
 
         // Owner-only: the family's list names standard actions only.
-        assert!(policy::may_run(&index, Role::Owner, "floors.ok", "gadget"));
-        assert!(!policy::may_run(&index, Role::Family, "floors.ok", "gadget"));
+        assert!(policy::may_run(&index, policy::Who::new(Role::Owner, "owner"), "floors.ok", "gadget"));
+        assert!(!policy::may_run(&index, policy::Who::new(Role::Family, "someone"), "floors.ok", "gadget"));
         let json = ok.to_json(&ok.admitted(&index));
         assert_eq!((json["target_kind"].clone(), json["requires"].clone()), (json!("capable"), json!("custom")));
     }

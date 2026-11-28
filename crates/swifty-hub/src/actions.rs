@@ -29,7 +29,7 @@ use crate::error::ApiError;
 use crate::events;
 use crate::inventory::{self, MachineStatus};
 use crate::passkeys;
-use crate::policy::{self, Channel, Flow, Role};
+use crate::policy::{self, Channel, Flow, Role, Who};
 use crate::rooms;
 use crate::runtime::index::DeviceIndex;
 use crate::runtime::{Availability, Dispatched};
@@ -48,6 +48,13 @@ pub struct Actor {
     pub device: String,
     pub user_id: String,
     pub role: Role,
+}
+
+impl Actor {
+    /// Who is asking, for the policy: the role and the person.
+    pub fn who(&self) -> Who<'_> {
+        Who::new(self.role, &self.user_id)
+    }
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -352,10 +359,10 @@ fn stored_scene(app: &App, def: &ActionDef, target: &str) -> Result<Option<scene
 /// The steps of an action, as far as this person may have them run: a step on a
 /// device that is not shared with control is left out for anyone but the owner, and
 /// a plan with nothing left is refused as owner-only.
-fn plan_for(app: &App, role: Role, def: &ActionDef, target: &str, params: &Value) -> Result<Vec<Step>, ApiError> {
+fn plan_for(app: &App, who: Who<'_>, def: &ActionDef, target: &str, params: &Value) -> Result<Vec<Step>, ApiError> {
     let planned = plan_all(app, def, target, params)?;
     let any = !planned.is_empty();
-    let steps = policy::reachable_steps(&app.registry.index(), role, planned);
+    let steps = policy::reachable_steps(&app.registry.index(), who, planned);
     if any && steps.is_empty() {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "owner_only", "Only the owner can do this."));
     }
@@ -404,7 +411,7 @@ fn validate(app: &App, attempt: &Attempt<'_>) -> Result<Validated, ApiError> {
         return Err(record_refusal(app, attempt, error));
     }
     let index = app.registry.index();
-    if !policy::may_run(&index, attempt.actor.role, def.id, attempt.target) {
+    if !policy::may_run(&index, attempt.actor.who(), def.id, attempt.target) {
         let error = ApiError::new(StatusCode::FORBIDDEN, "owner_only", "Only the owner can do this.");
         return Err(record_refusal(app, attempt, error));
     }
@@ -437,7 +444,7 @@ fn validate(app: &App, attempt: &Attempt<'_>) -> Result<Validated, ApiError> {
     }
     match def.executor {
         Executor::Device => {
-            let steps = match plan_for(app, attempt.actor.role, def, attempt.target, &params) {
+            let steps = match plan_for(app, attempt.actor.who(), def, attempt.target, &params) {
                 Ok(steps) => steps,
                 Err(error) => return Err(record_refusal(app, attempt, error)),
             };
@@ -1611,7 +1618,7 @@ async fn run_device(
     prepared_id: Option<&str>,
     request_id: Option<&str>,
 ) -> Result<RunView, ApiError> {
-    let steps = plan_for(app, actor.role, validated.def, &validated.target, &validated.params)?;
+    let steps = plan_for(app, actor.who(), validated.def, &validated.target, &validated.params)?;
     if let [step] = steps.as_slice() {
         if cannot_be_read_back(validated.def, step) {
             return run_press(app, actor, validated, channel, step_up, step.clone()).await;

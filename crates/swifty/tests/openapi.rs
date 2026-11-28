@@ -241,7 +241,7 @@ async fn the_committed_document_is_the_one_the_router_makes_and_the_hub_serves()
     assert_eq!(&served.body, document());
     assert_eq!(served.headers["x-swifty-api"], "1");
     assert_eq!(document()["openapi"], "3.1.0");
-    assert_eq!(document()["info"]["version"], "1.3");
+    assert_eq!(document()["info"]["version"], "1.4");
 }
 
 // ----- responses against their schemas
