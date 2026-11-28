@@ -2,7 +2,8 @@
 //!
 //! The adapter runs beside the hub and answers `GET /status`, `POST /switch/ai` and
 //! `POST /switch/default` with a bearer token. Default runs the host's usual VMs; AI stops
-//! them and starts the host's AI runtime.
+//! them and starts the host's AI runtime. It listens on `http://127.0.0.1:8795` unless the
+//! instance's `url` names another loopback address: the token never leaves this machine.
 
 #![forbid(unsafe_code)]
 
@@ -12,18 +13,22 @@ use async_trait::async_trait;
 use http::header::{HeaderValue, AUTHORIZATION};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use swifty_net::Http;
+use swifty_net::{device_text, Http};
 use swifty_plugin_api::{
-    Capability, CommandAck, ConfigProblem, CustomAction, DeviceClass, DeviceDecl, DeviceError, Driver, Expect, Field,
-    FieldType, InstanceView, LiveContext, Manifest, NetUse, Op, ParamDef, ParamKind, Plugin, PluginError, Reach,
-    Readiness, Scalar, SecretSlot, SetupContext, SetupFlow, SetupInput, SetupResult, SetupStep, State, Tier,
-    API_VERSION,
+    Capability, CommandAck, ConfigField, ConfigProblem, CustomAction, DeviceClass, DeviceDecl, DeviceError, Driver,
+    Expect, Field, FieldKind, FieldType, InstanceView, LiveContext, Manifest, NetUse, Op, ParamDef, ParamKind, Plugin,
+    PluginError, Reach, Readiness, Scalar, SecretSlot, SetupContext, SetupFlow, SetupInput, SetupResult, SetupStep,
+    State, Tier, API_VERSION,
 };
+use url::{Host, Url};
 
 const DEVICE: &str = "pve-mode";
 const SWITCH: &str = "pve-mode.switch";
 const TOKEN: &str = "token";
-const BRIDGE: &str = "http://127.0.0.1:8795";
+const URL_KEY: &str = "url";
+
+/// Where the mode adapter listens when the config names no other address.
+pub const DEFAULT_URL: &str = "http://127.0.0.1:8795";
 
 pub struct PveMode;
 pub static PLUGIN: PveMode = PveMode;
@@ -38,7 +43,15 @@ static MANIFEST: Manifest = Manifest {
     network: &[NetUse::Http { port: 8795 }],
     classes: &[DeviceClass::Other],
     config_version: 1,
-    config: &[],
+    config: &[ConfigField {
+        key: URL_KEY,
+        label: "Mode adapter address",
+        help: "http://, a loopback address and the adapter's port, and nothing after it. The adapter runs beside the \
+               hub.",
+        kind: FieldKind::Url { schemes: &["http"] },
+        required: false,
+        default: Some(DEFAULT_URL),
+    }],
     secrets: &[SecretSlot {
         slot: TOKEN,
         label: "Mode adapter token",
@@ -58,9 +71,9 @@ static MANIFEST: Manifest = Manifest {
         tier: Tier::Critical,
         params: &[ParamDef {
             name: "mode",
-            kind: ParamKind::Enum(&["Default", "AI"]),
+            kind: ParamKind::Enum(&["default", "ai"]),
             required: true,
-            help: "The mode the host should switch to.",
+            help: "The mode the host should switch to: default or ai.",
         }],
         idempotent: false,
         confirm_timeout_ms: 180_000,
@@ -77,11 +90,7 @@ impl Plugin for PveMode {
     }
 
     fn validate(&self, config: &Value) -> Result<(), ConfigProblem> {
-        if config.as_object().is_some_and(|value| value.is_empty()) {
-            Ok(())
-        } else {
-            Err(ConfigProblem { field: "config".into(), message: "Proxmox mode uses the fixed local adapter.".into() })
-        }
+        adapter_url(config).map(|_| ())
     }
 
     fn readiness(&self, instance: &InstanceView<'_>) -> Readiness {
@@ -107,21 +116,59 @@ impl Plugin for PveMode {
     }
 
     fn refusal(&self, _instance: &InstanceView<'_>, device: &str, op: &Op) -> Option<String> {
-        (device != DEVICE || endpoint(op).is_none()).then(|| "Choose AI or Default for the host.".into())
+        (device != DEVICE || endpoint(op).is_none()).then(|| "Choose ai or default for the host.".into())
     }
 
     fn connect(&self, ctx: LiveContext) -> Result<Arc<dyn Driver>, PluginError> {
+        let base = adapter_url(&ctx.config).map_err(|problem| PluginError(problem.to_string()))?;
         let token = ctx.secrets.require(TOKEN)?;
         let mut authorization = HeaderValue::from_str(&format!("Bearer {}", token.expose()))
             .map_err(|_| PluginError("Invalid mode adapter token.".into()))?;
         authorization.set_sensitive(true);
-        let http = Http::new(ctx.grant, BRIDGE, ctx.timeouts, None).map_err(PluginError)?.with_max_body(8192);
+        let http = Http::new(ctx.grant, base.as_str(), ctx.timeouts, None).map_err(PluginError)?.with_max_body(8192);
         Ok(Arc::new(ModeDriver { http, authorization }))
     }
 
     fn setup(&self) -> Option<Box<dyn SetupFlow>> {
-        Some(Box::new(Setup))
+        Some(Box::new(Setup::default()))
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModeConfig {
+    #[serde(default)]
+    url: Option<String>,
+}
+
+/// The adapter's base URL: [`DEFAULT_URL`], or the config's `url`, which must be
+/// `http://`, a loopback address and a port, so that the token stays on this machine.
+fn adapter_url(config: &Value) -> Result<Url, ConfigProblem> {
+    if !config.is_object() {
+        return Err(ConfigProblem { field: "config".into(), message: "the config must be an object".into() });
+    }
+    let parsed: ModeConfig = serde_json::from_value(config.clone()).map_err(|error| {
+        let message = error.to_string();
+        let field = message.split('`').nth(1).unwrap_or("config").to_string();
+        ConfigProblem { field, message }
+    })?;
+    let problem = |message: String| ConfigProblem { field: URL_KEY.into(), message };
+    let url = Url::parse(parsed.url.as_deref().unwrap_or(DEFAULT_URL)).map_err(|error| problem(error.to_string()))?;
+    if url.scheme() != "http" {
+        return Err(problem("the scheme must be http".into()));
+    }
+    if url.authority().contains('@') || url.query().is_some() || url.fragment().is_some() || url.path() != "/" {
+        return Err(problem("must be only http://, an address and a port".into()));
+    }
+    let loopback = match url.host() {
+        Some(Host::Ipv4(address)) => address.is_loopback(),
+        Some(Host::Ipv6(address)) => address.is_loopback(),
+        _ => false,
+    };
+    if !loopback {
+        return Err(problem("the adapter runs beside the hub: use a loopback address such as 127.0.0.1".into()));
+    }
+    Ok(url)
 }
 
 fn endpoint(op: &Op) -> Option<&'static str> {
@@ -130,8 +177,8 @@ fn endpoint(op: &Op) -> Option<&'static str> {
         return None;
     }
     match args.get("mode") {
-        Some(Scalar::Text(mode)) if mode == "AI" => Some("/switch/ai"),
-        Some(Scalar::Text(mode)) if mode == "Default" => Some("/switch/default"),
+        Some(Scalar::Text(mode)) if mode == "ai" => Some("/switch/ai"),
+        Some(Scalar::Text(mode)) if mode == "default" => Some("/switch/default"),
         _ => None,
     }
 }
@@ -174,15 +221,16 @@ impl Driver for ModeDriver {
         }
         let status: ModeStatus = serde_json::from_slice(&reply.body)
             .map_err(|_| DeviceError::Rejected("The mode adapter returned an invalid status.".into()))?;
+        // The switch's own words, so that a confirmation compares like with like.
         let mode = match status.mode.as_str() {
-            "ai" => "AI",
-            "default" => "Default",
-            _ => "Incomplete",
+            "ai" => "ai",
+            "default" => "default",
+            _ => "incomplete",
         };
         Ok(State::Custom {
             fields: [
                 ("mode".into(), Scalar::Text(mode.into())),
-                ("phase".into(), Scalar::Text(status.phase.replace('-', " "))),
+                ("phase".into(), Scalar::Text(device_text(&status.phase.replace('-', " ")))),
                 ("runtime_ready".into(), Scalar::Bool(status.runtime_ready)),
             ]
             .into_iter()
@@ -191,11 +239,18 @@ impl Driver for ModeDriver {
     }
 }
 
-struct Setup;
+/// The guided setup: the token. An address the instance already has is kept.
+#[derive(Default)]
+struct Setup {
+    url: Option<String>,
+}
 
 #[async_trait]
 impl SetupFlow for Setup {
-    async fn begin(&mut self, ctx: &SetupContext, _existing: Option<&Value>) -> SetupStep {
+    async fn begin(&mut self, ctx: &SetupContext, existing: Option<&Value>) -> SetupStep {
+        if let Some(existing) = existing.filter(|config| adapter_url(config).is_ok()) {
+            self.url = existing.get(URL_KEY).and_then(Value::as_str).map(str::to_string);
+        }
         SetupStep::Form {
             title: "Connect Proxmox mode".into(),
             text: "Enter the token of the local mode adapter.".into(),
@@ -211,7 +266,9 @@ impl SetupFlow for Setup {
     }
 
     async fn advance(&mut self, ctx: &SetupContext, input: SetupInput) -> SetupStep {
-        let SetupInput::Values { values } = input else { return self.begin(ctx, None).await };
+        let SetupInput::Values { values } = input else {
+            return self.begin(ctx, None).await;
+        };
         let secrets = match values.get(TOKEN) {
             Some(Scalar::Text(token)) if token.len() == 64 && token.bytes().all(|byte| byte.is_ascii_hexdigit()) => {
                 [(TOKEN.into(), token.clone().into())].into_iter().collect()
@@ -219,12 +276,11 @@ impl SetupFlow for Setup {
             None if ctx.secrets_present.contains(TOKEN) => Default::default(),
             _ => return SetupStep::Failed { reason: "Enter the 64-character adapter token.".into(), retry: true },
         };
-        SetupStep::Done(SetupResult {
-            config: json!({}),
-            secrets,
-            adopt: vec![],
-            summary: "Proxmox mode is configured.".into(),
-        })
+        let config = match &self.url {
+            Some(url) => json!({ "url": url }),
+            None => json!({}),
+        };
+        SetupStep::Done(SetupResult { config, secrets, adopt: vec![], summary: "Proxmox mode is configured.".into() })
     }
 }
 
@@ -239,18 +295,40 @@ mod tests {
     #[test]
     fn switch_requires_a_passkey_and_only_exposes_two_paths() {
         assert_eq!(MANIFEST.actions[0].tier, Tier::Critical);
-        assert_eq!(endpoint(&set_mode("AI")), Some("/switch/ai"));
-        assert_eq!(endpoint(&set_mode("Default")), Some("/switch/default"));
+        assert_eq!(endpoint(&set_mode("ai")), Some("/switch/ai"));
+        assert_eq!(endpoint(&set_mode("default")), Some("/switch/default"));
+        assert_eq!(endpoint(&set_mode("AI")), None, "the catalog's words only");
         assert_eq!(endpoint(&set_mode("reboot")), None);
         assert_eq!(endpoint(&set_mode("../status")), None);
     }
 
     #[test]
+    fn the_adapter_is_on_this_machine() {
+        assert_eq!(adapter_url(&json!({})).unwrap().as_str(), "http://127.0.0.1:8795/");
+        assert_eq!(adapter_url(&json!({ "url": null })).unwrap().as_str(), "http://127.0.0.1:8795/");
+        assert_eq!(adapter_url(&json!({ "url": "http://127.0.0.2:9000" })).unwrap().as_str(), "http://127.0.0.2:9000/");
+        assert_eq!(adapter_url(&json!({ "url": "http://[::1]:8795" })).unwrap().as_str(), "http://[::1]:8795/");
+        for bad in [
+            "http://192.0.2.10:8795",
+            "http://localhost:8795",
+            "https://127.0.0.1:8795",
+            "http://u@127.0.0.1:8795",
+            "http://127.0.0.1:8795/status",
+            "http://127.0.0.1:8795?a=1",
+            "x",
+        ] {
+            assert_eq!(adapter_url(&json!({ "url": bad })).unwrap_err().field, "url", "{bad}");
+        }
+        assert_eq!(adapter_url(&json!({ "url": "http://127.0.0.1", "host": "x" })).unwrap_err().field, "host");
+        assert_eq!(adapter_url(&json!([])).unwrap_err().field, "config");
+    }
+
+    #[test]
     fn confirmation_checks_the_actual_mode() {
-        let state = State::Custom { fields: [("mode".into(), Scalar::Text("Default".into()))].into_iter().collect() };
+        let state = State::Custom { fields: [("mode".into(), Scalar::Text("default".into()))].into_iter().collect() };
         let expect = MANIFEST.actions[0].expect;
         let args = |mode: &str| [("mode".into(), Scalar::Text(mode.into()))].into_iter().collect();
-        assert!(expect.is_met(&args("Default"), &state, None));
-        assert!(!expect.is_met(&args("AI"), &state, None));
+        assert!(expect.is_met(&args("default"), &state, None));
+        assert!(!expect.is_met(&args("ai"), &state, None));
     }
 }

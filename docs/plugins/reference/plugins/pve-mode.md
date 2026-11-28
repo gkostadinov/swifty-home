@@ -24,7 +24,9 @@ Nothing at all while the hub is in dry-run.
 
 ## Settings
 
-None.
+| Key | Label | Kind | Required | Default | Help |
+| --- | --- | --- | --- | --- | --- |
+| `url` | Mode adapter address | URL (http) | no | `http://127.0.0.1:8795` | http://, a loopback address and the adapter's port, and nothing after it. The adapter runs beside the hub. |
 
 ## Secrets
 
@@ -36,7 +38,7 @@ None.
 
 | Action | Label | Class | Tier asked | Tier applied | Idempotent | Timeout | Parameters | Confirmed by |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `pve-mode.switch` | Switch host mode | `other` | 3 critical | 3 critical | no | 180000 ms | `mode`: one of `Default`, `AI` | `{"expect":"field_equals_arg","field":"mode","arg":"mode"}` |
+| `pve-mode.switch` | Switch host mode | `other` | 3 critical | 3 critical | no | 180000 ms | `mode`: one of `default`, `ai` | `{"expect":"field_equals_arg","field":"mode","arg":"mode"}` |
 
 `pve-mode.switch`: Choose AI mode or restore Default mode.
 - AI mode shuts down the applicable running VMs and starts the host's AI runtime.

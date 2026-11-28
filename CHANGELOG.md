@@ -32,7 +32,8 @@ this is that hub, rebuilt around plugins and made ready for any house.
   device, so each machine has its own cost.
 - **Proxmox mode** (`pve-mode`): read a Proxmox host's Default or AI mode and switch it,
   through a local mode adapter, as a critical action. A switch that restarts the hub's
-  own VM is followed until the host reports the mode asked for.
+  own VM is followed until the host reports the mode asked for. The adapter is at
+  `http://127.0.0.1:8795` unless the optional `url` names another loopback address.
 - **Remove a machine.** An approved VM's page has a passkey-protected
   `machine.remove` button that takes it off the hub.
 

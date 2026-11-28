@@ -223,12 +223,12 @@ A parameter's value reaches the driver in `Op::Custom::args` as a `Scalar`: `boo
       "name": "mode",
       "kind": {
         "enum": [
-          "Default",
-          "AI"
+          "default",
+          "ai"
         ]
       },
       "required": true,
-      "help": "The mode the host should switch to."
+      "help": "The mode the host should switch to: default or ai."
     }
   ],
   "idempotent": false,

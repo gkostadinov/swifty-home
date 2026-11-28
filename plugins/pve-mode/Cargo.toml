@@ -14,3 +14,8 @@ serde.workspace = true
 serde_json.workspace = true
 swifty-net.workspace = true
 swifty-plugin-api.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+swifty-plugin-testkit.workspace = true
+tokio.workspace = true

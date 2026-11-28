@@ -2872,6 +2872,9 @@ dependencies = [
  "serde_json",
  "swifty-net",
  "swifty-plugin-api",
+ "swifty-plugin-testkit",
+ "tokio",
+ "url",
 ]
 
 [[package]]

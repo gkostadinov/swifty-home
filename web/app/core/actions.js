@@ -37,7 +37,8 @@ const clientChannel=ch=>ch==='typed'?'palette':'panel';
    can restart the machine this hub runs on before the switch confirms; the host keeps switching, so its mode is read again */
 async function followRun(v){
   const deadline=Date.now()+240000;
-  const wanted=v&&/\.switch$/.test(v.action||'')&&v.params&&(v.params.mode==='AI'||v.params.mode==='Default')?v.params.mode:null;
+  const asked=String(v&&v.params&&v.params.mode||'').toLowerCase();
+  const wanted=v&&/\.switch$/.test(v.action||'')&&(asked==='ai'||asked==='default')?asked:null;
   while(v&&v.run_id){
     const restarted=!!wanted&&v.phase==='no_response'&&v.detail==='The service restarted before the device confirmed.';
     if(v.phase!=='commanded'&&!restarted)return v;
@@ -47,7 +48,7 @@ async function followRun(v){
     try{
       const reading=await api('GET','/state/'+enc(v.target));
       const fields=reading.available?reading.state?.fields:null;
-      if(fields?.mode===wanted)return {...v,phase:'confirmed',detail:null};
+      if(String(fields?.mode||'').toLowerCase()===wanted)return {...v,phase:'confirmed',detail:null};
       if(fields?.phase==='failed')return {...v,phase:'failed',detail:'The host could not finish switching modes. Check its current phase under Readings.'};
     }catch(e){if(!(e.code==='offline'||[502,503,504].includes(e.status)))throw e}
   }

@@ -234,6 +234,7 @@ over_http! {
     MockProxmox => |it| it.http.traffic();
     MockToshiba => |it| it.traffic();
     MockPetkit => |it| it.http.traffic();
+    MockPveMode => |it| it.http.traffic();
 }
 
 /// The rest: traffic only.

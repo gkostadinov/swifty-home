@@ -14,6 +14,7 @@ pub mod moonraker;
 pub mod petkit;
 pub mod plex;
 pub mod proxmox;
+pub mod pve_mode;
 pub mod rtsp;
 pub mod sonos;
 pub mod tls;
@@ -30,6 +31,7 @@ pub use moonraker::*;
 pub use petkit::*;
 pub use plex::*;
 pub use proxmox::*;
+pub use pve_mode::*;
 pub use rtsp::*;
 pub use sonos::*;
 pub use tls::*;
@@ -43,11 +45,12 @@ pub(crate) const LOOPBACK: &str = "127.0.0.1:0";
 
 /// Every credential the mocks accept. None of them may ever appear in an error,
 /// a log line, a state or a response.
-pub const ALL_SECRETS: [&str; 11] = [
+pub const ALL_SECRETS: [&str; 12] = [
     HUE_KEY,
     PLEX_TOKEN,
     PROXMOX_TOKEN,
     COLLECTOR_TOKEN,
+    PVE_MODE_TOKEN,
     MOONRAKER_KEY,
     TV_KEY,
     CAMERA_LOGIN,
