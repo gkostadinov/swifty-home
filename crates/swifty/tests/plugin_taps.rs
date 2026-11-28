@@ -150,6 +150,13 @@ async fn a_display_given_the_mode_in_full_switches_it_with_a_tap_once_the_owner_
     assert_eq!(entry["params"][0]["name"], json!("mode"));
     assert_eq!(entry["params"][0]["required"], json!(true));
     assert_eq!(entry["params"][0]["schema"], json!({ "type": "enum", "values": ["default", "ai"] }));
+    assert_eq!(entry["tier_name"], json!("consequential"));
+    assert_eq!(
+        (entry["target_kind"].clone(), entry["class"].clone(), entry["requires"].clone()),
+        (json!("capable"), json!("other"), json!("custom"))
+    );
+    assert_eq!(entry["idempotent"], json!(false));
+    assert_eq!(entry["label"], json!("Switch host mode"));
     // Run directly, it asks for its confirmation; prepared and confirmed, it switches.
     let direct = bearer(&harness, Method::POST, "/api/v1/actions/execute", &partner.token, Some(switch_to("ai"))).await;
     direct.assert_refused(StatusCode::FORBIDDEN, "confirmation_required");
