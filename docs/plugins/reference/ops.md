@@ -16,6 +16,8 @@ The JSON is the wire form: an object with the variant in `op`.
 | [`light_brightness`](#light_brightness) | light | `light.brightness`, `lights.brightness`, `scene.apply`, `room.brightness`, `room.scene`, `scene.movie` | no | `{"op":"light_brightness","percent":40}` |
 | [`light_hue`](#light_hue) | light | `light.hue` | no | `{"op":"light_hue","hue":210}` |
 | [`light_set`](#light_set) | light | `scene.apply`, `room.scene`, `scene.movie` | no | `{"op":"light_set","percent":60,"hue":30}` |
+| [`light_white`](#light_white) | light | `light.white` | no | `{"op":"light_white","kelvin":2700}` |
+| [`light_set_white`](#light_set_white) | light | `lights.brightness`, `scene.apply`, `room.brightness`, `room.scene`, `scene.movie` | no | `{"op":"light_set_white","percent":80,"kelvin":4000}` |
 | [`plug_power`](#plug_power) | plug | `plug.power` | no | `{"op":"plug_power","on":true}` |
 | [`aircon_power`](#aircon_power) | aircon | `ac.power` | no | `{"op":"aircon_power","on":true}` |
 | [`aircon_mode`](#aircon_mode) | aircon | `ac.mode` | no | `{"op":"aircon_mode","mode":"cool"}` |
@@ -107,6 +109,37 @@ The JSON is the wire form: an object with the variant in `op`.
 
 - Class: light
 - Confirmed when: The light is on, `color` is true, `bri` matches as for `light_brightness` and `hue` equals `hue`. `percent` 0 is also met by the light being off.
+
+## light_white
+
+`Op::LightWhite`. Puts one light back to white, at this colour temperature, and turns it on. A light with a white mode uses it; one with only colour shows white at no saturation. It then reads back with `color: false`.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `kelvin` | `u16` | Colour temperature in kelvin, `WHITE_KELVIN_MIN`..=`WHITE_KELVIN_MAX`. |
+
+```json
+{"op":"light_white","kelvin":2700}
+```
+
+- Class: light
+- Confirmed when: The light is on and `color` is false. A light reports no colour temperature, so `kelvin` is not compared.
+
+## light_set_white
+
+`Op::LightSetWhite`. Sets one light's brightness and white at once. Zero brightness turns it off.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `percent` | `u8` | Brightness in percent. |
+| `kelvin` | `u16` | Colour temperature in kelvin, `WHITE_KELVIN_MIN`..=`WHITE_KELVIN_MAX`. |
+
+```json
+{"op":"light_set_white","percent":80,"kelvin":4000}
+```
+
+- Class: light
+- Confirmed when: The light is on, `color` is false and `bri` matches as for `light_brightness`. `percent` 0 is also met by the light being off.
 
 ## plug_power
 

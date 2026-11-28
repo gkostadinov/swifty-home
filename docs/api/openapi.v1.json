@@ -2603,6 +2603,15 @@
             "minimum": 0,
             "type": "integer"
           },
+          "kelvin": {
+            "description": "White at this colour temperature (2200 to 6500 K) instead of `hue`, for a\nlight that shows colour.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "percent": {
             "description": "Absent or zero means off.",
             "format": "int32",
@@ -3295,6 +3304,57 @@
             "required": [
               "percent",
               "hue",
+              "op"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Puts one light back to white, at this colour temperature, and turns it on.\nA light with a white mode uses it; one with only colour shows white at no\nsaturation. It then reads back with `color: false`.",
+            "properties": {
+              "kelvin": {
+                "description": "Colour temperature in kelvin, [`WHITE_KELVIN_MIN`]..=[`WHITE_KELVIN_MAX`].",
+                "format": "int32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "op": {
+                "enum": [
+                  "light_white"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "kelvin",
+              "op"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Sets one light's brightness and white at once. Zero brightness turns it off.",
+            "properties": {
+              "kelvin": {
+                "description": "Colour temperature in kelvin, [`WHITE_KELVIN_MIN`]..=[`WHITE_KELVIN_MAX`].",
+                "format": "int32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "op": {
+                "enum": [
+                  "light_set_white"
+                ],
+                "type": "string"
+              },
+              "percent": {
+                "description": "Brightness in percent.",
+                "format": "int32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "percent",
+              "kelvin",
               "op"
             ],
             "type": "object"
@@ -4961,6 +5021,15 @@
             "description": "Its id, which is also its target.",
             "type": "string"
           },
+          "kelvin": {
+            "description": "A white scene: every light goes back to white at this colour temperature\n(2200 to 6500 K), whatever its colour was. Absent: lights take `hue`.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "name": {
             "type": "string"
           },
@@ -5011,6 +5080,15 @@
             "format": "int32",
             "minimum": 0,
             "type": "integer"
+          },
+          "kelvin": {
+            "description": "A white scene's colour temperature, 2200 to 6500 K: every light goes back to\nwhite. `null` makes it a colour scene again; left out keeps what is stored.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "name": {
             "type": "string"
@@ -5071,6 +5149,15 @@
             "format": "int32",
             "minimum": 0,
             "type": "integer"
+          },
+          "kelvin": {
+            "description": "White at this colour temperature (2200 to 6500 K) instead of `hue`.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "percent": {
             "description": "Brightness in percent. 0 means off.",
@@ -6621,7 +6708,7 @@
       "name": "Apache-2.0"
     },
     "title": "Swifty Home API",
-    "version": "1.2"
+    "version": "1.3"
   },
   "openapi": "3.1.0",
   "paths": {

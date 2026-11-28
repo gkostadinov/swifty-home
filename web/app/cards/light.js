@@ -4,7 +4,7 @@ import {ROOM_ORDER,PLUGINS,DEVINFO,slug,S,isOwner,NR,D,stateOf,targetsOf,nameOf,
 import {bulbName,roomBulbs,lightsSummary} from '../pages/home.js';
 import {PENDING,scenePressed} from '../core/actions.js';
 import {toast} from '../ui/toast.js';
-import {HUES,ACT} from '../core/catalog.js';
+import {HUES,WHITES,ACT} from '../core/catalog.js';
 import {runScene} from '../ui/scenes.js';
 import {sliderEl,wireSlider} from '../ui/gestures.js';
 import {dispatch,armGuard} from '../core/guards.js';
@@ -15,7 +15,8 @@ import {setUpAgain} from '../pages/integrations.js';
 const lightSheets={
   lights(arg,opts){opts=opts||{};
     const L=lightsSummary();
-    const litHue=()=>{const lit=D.bulbs.filter(b=>b.on);return lit.length&&lit.every(b=>b.hue===lit[0].hue)?lit[0].hue:null};
+    /* what every light that is on shows: 'h<hue>' for one colour, 'w<hue>' for one white, null for a mix */
+    const litShade=()=>{const lit=D.bulbs.filter(b=>b.on);if(!lit.length)return null;const c=lit[0].color,h=lit[0].hue;return lit.every(b=>b.color===c&&b.hue===h)?(c?'h':'w')+h:null};
     const rooms=ROOM_ORDER.filter(r=>roomBulbs(r).length);
     const loose=D.bulbs.filter(b=>!roomOf('bulb'+b.id));
     const roomRow=r=>{const bs=roomBulbs(r);const RL=lightsSummary(bs);return `<div class="bulbrow ${RL.n?'':'off'}" data-roomrow="${esc(r)}">${failHtml('room-'+slug(r))}
@@ -29,19 +30,20 @@ const lightSheets={
       ${S.wall?'':`<div class="rows">${row('rooms','Rooms','Every room, with scenes and pins',null,'data-act="rooms"')}${isOwner()?row('plus','Find new lights','On the network, and behind a bridge',null,'data-open="findlights"'):''}</div>`}
       <details class="disc"><summary>Colour<svg class="ic chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
         <p class="p2">Sets every light that is on.</p>
-        <div class="swatches" role="group" aria-label="Colour">${HUES.map(([n,h])=>`<button style="--h:${h}" aria-label="${n}" aria-pressed="${litHue()===h}" data-hue="${h}:${n}"></button>`).join('')}</div>
+        <div class="swatches" role="group" aria-label="Colour">${WHITES.map(([n,k,h])=>`<button class="white" style="--h:${h}" aria-label="${n}" aria-pressed="${litShade()==='w'+h}" data-white="${k}:${h}:${n}"></button>`).join('')}${HUES.map(([n,h])=>`<button style="--h:${h}" aria-label="${n}" aria-pressed="${litShade()==='h'+h}" data-hue="${h}:${n}"></button>`).join('')}</div>
       </details>
       <p class="p2">Each light confirms its own change before it shows here.</p>`;
     return {title:'Lights',html,glowHue:L.hue,glowA:L.n?0.28:0,
       mount(root){
         $$('[data-scene]',root).forEach(b=>b.onclick=()=>{runScene(b.dataset.scene,{channel:'touch'})});
         $$('[data-hue]',root).forEach(s=>s.onclick=()=>{const [h,name]=s.dataset.hue.split(':');D.bulbs.filter(b=>b.on).forEach((b,i)=>setTimeout(()=>dispatch(ACT.bulbHue(b.id,+h,name),{channel:'touch'}),i*120))});
+        $$('[data-white]',root).forEach(s=>s.onclick=()=>{const [k,,name]=s.dataset.white.split(':');D.bulbs.filter(b=>b.on).forEach((b,i)=>setTimeout(()=>dispatch(ACT.bulbWhite(b.id,+k,name),{channel:'touch'}),i*120))});
         rooms.forEach(r=>wireSlider($('#sl-r'+slug(r),root),{get:()=>{const RL=lightsSummary(roomBulbs(r));return RL.n?RL.avg:0},fmt:v=>v?v+'%':'Off',set:v=>dispatch(ACT.roomLevel(r,v),{channel:'touch'})}));
         if(opts.action)armGuard(opts.action,$('.segc',root),{channel:opts.channel,transcript:opts.transcript});},
       update(){const root=$('#sbody');$$('[data-scene]',root).forEach(b=>b.setAttribute('aria-pressed',String(scenePressed(null)===b.dataset.scene)));
         rooms.forEach(r=>{const el=$$('[data-roomrow]',root).find(x=>x.dataset.roomrow===r);if(!el)return;const bs=roomBulbs(r);const RL=lightsSummary(bs);el.classList.toggle('off',!RL.n);$('.nm i',el).style.setProperty('--h',RL.hue.toFixed(0));$('[data-rst]',el).textContent=RL.state;$('.pendslot',el).innerHTML=PENDING['room-'+slug(r)]||bs.some(b=>PENDING['bulb'+b.id])?PEND:'';
           const sl=$('#sl-r'+slug(r),el);if(sl&&!sl.classList.contains('dragging')){const v=RL.n?RL.avg:0;sl.style.setProperty('--p',v.toFixed(1));sl.style.setProperty('--gh',RL.hue.toFixed(0));sl.setAttribute('aria-valuenow',Math.round(v));$$('.num',sl).forEach(n=>n.textContent=RL.state===NR?NR:v?Math.round(v)+'%':'Off')}});
-        const lh=litHue();$$('[data-hue]',root).forEach(s=>s.setAttribute('aria-pressed',String(+s.dataset.hue.split(':')[0]===lh)));
+        const ls=litShade();$$('[data-hue]',root).forEach(s=>s.setAttribute('aria-pressed',String('h'+s.dataset.hue.split(':')[0]===ls)));$$('[data-white]',root).forEach(s=>s.setAttribute('aria-pressed',String('w'+s.dataset.white.split(':')[1]===ls)));
         const ok=lightsSummary();SHEET.el.style.setProperty('--gh',ok.hue);SHEET.el.style.setProperty('--ga',ok.n?0.28:0)}};
   },
   /* looking for lights asks every integration that has lights; a bridge is paired by setting its integration up again */

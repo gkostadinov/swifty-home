@@ -93,6 +93,7 @@ const ACTIONS: &[(&str, &str)] = &[
     ("light.power", r#"target=LIGHT params {"on":true}"#),
     ("light.brightness", r#"target=LIGHT params {"percent":40}"#),
     ("light.hue", r#"target=LIGHT params {"hue":30}"#),
+    ("light.white", r#"target=LIGHT params {"kelvin":2700} (warm 2700, neutral 4000, cool 6500)"#),
     ("plug.power", r#"target=SOCKET params {"on":true}"#),
     ("ac.power", r#"target=AIRCON params {"on":true}"#),
     ("ac.mode", r#"target=AIRCON params {"mode":"cool"}"#),

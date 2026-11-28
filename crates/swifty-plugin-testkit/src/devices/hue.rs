@@ -118,7 +118,7 @@ pub fn hue_bridge_rigged(bridge: SharedBridge) -> impl Fn(&Seen, &Switches) -> (
                     return (200, bridge_error(code, rest));
                 }
                 let body: Value = serde_json::from_str(&seen.body).unwrap();
-                if body.get("hue").is_some() && light.hue.is_none() {
+                if (body.get("hue").is_some() || body.get("ct").is_some()) && light.hue.is_none() {
                     return (200, bridge_error(6, rest));
                 }
                 let mut replies = Vec::new();
@@ -131,7 +131,12 @@ pub fn hue_bridge_rigged(bridge: SharedBridge) -> impl Fn(&Seen, &Switches) -> (
                                 light.hue = value.as_u64();
                                 light.colormode = "hs".to_string();
                             }
-                            "sat" => light.sat = value.as_u64().unwrap(),
+                            "sat" => {
+                                light.sat = value.as_u64().unwrap();
+                                light.colormode = "hs".to_string();
+                            }
+                            // Every colour light on the mock bridge has a white mode.
+                            "ct" => light.colormode = "ct".to_string(),
                             other => panic!("the bridge was sent {other}"),
                         }
                     }

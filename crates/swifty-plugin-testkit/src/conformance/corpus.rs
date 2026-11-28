@@ -15,6 +15,8 @@ use swifty_plugin_api::{Capability, DeviceClass, DeviceDecl, Manifest, Op, Param
 pub const PERCENT: (i64, i64) = (1, 100);
 /// `light.hue`: degrees.
 pub const HUE: (i64, i64) = (0, 359);
+/// `light.white`, `lights.brightness` and `room.brightness`: kelvin.
+pub const KELVIN: (i64, i64) = (2200, 6500);
 /// `speaker.volume`.
 pub const VOLUME: (i64, i64) = (0, 100);
 /// The cap `scene.movie` puts on the first speaker with a volume control.
@@ -113,11 +115,17 @@ fn standard(class: DeviceClass, capability: &Capability) -> Vec<Op> {
                 for hue in [HUE.0, HUE.1] {
                     ops.push(Op::LightSet { percent: percent as u8, hue: hue as u16 });
                 }
+                // White scenes, and a brightness with a colour temperature.
+                for kelvin in [KELVIN.0, KELVIN.1] {
+                    ops.push(Op::LightSetWhite { percent: percent as u8, kelvin: kelvin as u16 });
+                }
             }
             ops
         }
         (C::Light, Capability::Color) => {
-            numbers(HUE, &[180]).into_iter().map(|hue| Op::LightHue { hue: hue as u16 }).collect()
+            let hues = numbers(HUE, &[180]).into_iter().map(|hue| Op::LightHue { hue: hue as u16 });
+            let whites = numbers(KELVIN, &[4000]).into_iter().map(|kelvin| Op::LightWhite { kelvin: kelvin as u16 });
+            hues.chain(whites).collect()
         }
         (C::Plug, Capability::Power) => power(|on| Op::PlugPower { on }),
         (C::Aircon, Capability::Power) => power(|on| Op::AirconPower { on }),
@@ -277,6 +285,7 @@ mod tests {
             &decl(DeviceClass::Light, vec![Capability::Color, Capability::Custom { action: "acme.blink".into() }]),
         );
         assert!(ops.contains(&Op::LightHue { hue: 359 }));
+        assert!(ops.contains(&Op::LightWhite { kelvin: 2200 }) && ops.contains(&Op::LightWhite { kelvin: 4000 }));
         let customs: Vec<_> = ops.iter().filter(|op| matches!(op, Op::Custom { .. })).collect();
         // Base, times 2 and 3, fast false, and times alone.
         assert_eq!(customs.len(), 5, "{customs:?}");

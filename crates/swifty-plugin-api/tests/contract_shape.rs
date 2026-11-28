@@ -47,6 +47,8 @@ fn every_op() -> Vec<Op> {
         Op::LightBrightness { percent: 40 },
         Op::LightHue { hue: 210 },
         Op::LightSet { percent: 60, hue: 30 },
+        Op::LightWhite { kelvin: 2700 },
+        Op::LightSetWhite { percent: 80, kelvin: 4000 },
         Op::PlugPower { on: false },
         Op::AirconPower { on: true },
         Op::AirconMode { mode: text("cool") },
@@ -483,6 +485,8 @@ fn every_operation_survives_json_under_its_wire_name() {
         "light_brightness",
         "light_hue",
         "light_set",
+        "light_white",
+        "light_set_white",
         "plug_power",
         "aircon_power",
         "aircon_mode",
@@ -518,7 +522,7 @@ fn every_operation_survives_json_under_its_wire_name() {
         json!({ "op": "light_set", "percent": 60, "hue": 30 })
     );
     assert_eq!(
-        serde_json::to_value(&ops[31]).unwrap(),
+        serde_json::to_value(&ops[33]).unwrap(),
         json!({ "op": "custom", "action": "demo.pulse", "args": { "loud": false, "times": 3, "tone": "low" } })
     );
 }
@@ -716,6 +720,17 @@ fn confirmation_is_the_hubs_and_reads_the_state() {
     assert!(Op::LightBrightness { percent: 5 }.is_confirmed_by(&light(true, 10, false), None), "the lowest level");
     assert!(!Op::LightHue { hue: 30 }.is_confirmed_by(&light(true, 50, false), None), "white mode shows no colour");
     assert!(Op::LightSet { percent: 0, hue: 0 }.is_confirmed_by(&light(false, 0, false), None));
+    let white = Op::LightWhite { kelvin: 4000 };
+    assert!(white.is_confirmed_by(&light(true, 50, false), None), "white reads back as no colour");
+    assert!(!white.is_confirmed_by(&light(true, 50, true), None), "still a colour");
+    assert!(!white.is_confirmed_by(&light(false, 0, false), None), "and it turns the light on");
+    let set_white = |percent| Op::LightSetWhite { percent, kelvin: 2700 };
+    assert!(set_white(50).is_confirmed_by(&light(true, 50, false), None));
+    assert!(set_white(5).is_confirmed_by(&light(true, 10, false), None), "the lowest level");
+    assert!(!set_white(50).is_confirmed_by(&light(true, 40, false), None));
+    assert!(!set_white(50).is_confirmed_by(&light(true, 50, true), None));
+    assert!(set_white(0).is_confirmed_by(&light(false, 0, true), None), "zero is off");
+    assert!(white.is_light_op() && set_white(1).is_light_op());
     assert!(!Op::LightPower { on: true }.is_confirmed_by(&State::Plug { on: true }, None), "another class");
 
     let feeder = |portions| State::Feeder { last: None, portions };

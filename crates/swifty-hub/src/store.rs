@@ -20,7 +20,7 @@ use swifty_plugin_api::{Capability, DeviceClass, DeviceDecl, MIN_LIGHT_DIMMING};
 use crate::clock::{Clock, SystemClock};
 
 /// The version [`Store::open`] brings every database to.
-pub const SCHEMA_VERSION: i64 = 7;
+pub const SCHEMA_VERSION: i64 = 8;
 /// The audit log has had its present shape since version 2, so a database from
 /// then on can be inspected, including one that has not been upgraded yet.
 const OLDEST_INSPECTABLE: i64 = 2;
@@ -637,6 +637,11 @@ CREATE TABLE device_sharing (
 );
 "#;
 
+/// White in house scenes. Version 8 adds `scenes.kelvin` (a white scene's colour
+/// temperature; NULL keeps the colour levels), and makes each house scene that
+/// still has its shipped level white, so applying one undoes a colour. See `scenes.rs`.
+const MIGRATE_V8: &str = "ALTER TABLE scenes ADD COLUMN kelvin INTEGER;";
+
 /// Runs every migration after `from` up to `to`, in the transaction given.
 fn upgrade(tx: &Connection, from: i64, to: i64) -> rusqlite::Result<()> {
     if from >= to {
@@ -665,6 +670,10 @@ fn upgrade(tx: &Connection, from: i64, to: i64) -> rusqlite::Result<()> {
     }
     if from < 7 && to >= 7 {
         tx.execute_batch(MIGRATE_V7)?;
+    }
+    if from < 8 && to >= 8 {
+        tx.execute_batch(MIGRATE_V8)?;
+        crate::scenes::whiten_house_scenes(tx)?;
     }
     tx.execute_batch(&format!("PRAGMA user_version = {to};"))
 }
@@ -1542,7 +1551,9 @@ INSERT INTO swifty_misses (at, user_id, phrase, outcome) VALUES (9, 'u-owner', '
         };
         assert!(!before.iter().any(|name| name == "device_sharing"));
 
-        let store = Store::open(&path).unwrap();
+        // Only as far as version 7: version 8 changes the scenes.
+        create_version(&path, 7).unwrap();
+        let store = Store { conn: Mutex::new(Connection::open(&path).unwrap()) };
         store
             .with(|conn| -> rusqlite::Result<()> {
                 assert_eq!(user_version(conn)?, 7);
@@ -1565,6 +1576,41 @@ INSERT INTO swifty_misses (at, user_id, phrase, outcome) VALUES (9, 'u-owner', '
             .unwrap();
         drop(store);
         Store::open(&path).unwrap();
+    }
+
+    #[test]
+    fn version_eight_makes_the_shipped_house_scenes_white_and_keeps_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v7.db");
+        create_version(&path, 7).unwrap();
+        {
+            let conn = Connection::open(&path).unwrap();
+            // The owner changed Focus; Evening and Movie are as shipped, with a light of their own.
+            conn.execute_batch(
+                "UPDATE scenes SET percent = 70 WHERE id = 'focus';
+                 UPDATE scenes SET overrides = '[{\"target\":\"bulb2\",\"percent\":35,\"hue\":30}]' WHERE id = 'evening';",
+            )
+            .unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        let scenes = store.with(crate::scenes::all).unwrap();
+        let kelvin = |id: &str| scenes.iter().find(|scene| scene.id == id).unwrap().kelvin;
+        assert_eq!(store.with(user_version).unwrap(), 8);
+        assert_eq!(kelvin("evening"), Some(2700));
+        assert_eq!(kelvin("movie"), Some(2200));
+        assert_eq!(kelvin("focus"), None, "a level the owner chose stays a colour");
+        assert_eq!(kelvin("all_off"), None);
+        let evening = scenes.iter().find(|scene| scene.id == "evening").unwrap();
+        assert_eq!((evening.percent, evening.hue), (40, 34), "nothing else changes");
+        assert_eq!(evening.level_for("bulb2"), (35, 30));
+        assert_eq!(evening.white_for("bulb2"), Some(2700), "a white scene makes every light white");
+        drop(store);
+        Store::open(&path).unwrap();
+
+        // A new install has the house scenes white from the start.
+        let fresh = Store::open(&dir.path().join("new.db")).unwrap();
+        let shipped = crate::scenes::house_scenes();
+        assert_eq!(fresh.with(crate::scenes::all).unwrap(), shipped);
     }
 
     #[test]

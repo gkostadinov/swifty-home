@@ -52,6 +52,11 @@ struct SceneBody {
     name: String,
     percent: u8,
     hue: u16,
+    /// A white scene's colour temperature, 2200 to 6500 K: every light goes back to
+    /// white. `null` makes it a colour scene again; left out keeps what is stored.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<u16>)]
+    kelvin: Option<Option<u16>>,
     overrides: Vec<SceneOverride>,
     #[serde(default)]
     position: Option<i64>,
@@ -69,6 +74,11 @@ struct Extras {
     tv_input: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     volume_cap: Option<u8>,
+}
+
+/// A field that is given, `null` included, as opposed to one left out.
+fn present<'de, D: serde::Deserializer<'de>>(field: D) -> Result<Option<Option<u16>>, D::Error> {
+    Option::<u16>::deserialize(field).map(Some)
 }
 
 fn unknown_scene() -> ApiError {
@@ -155,6 +165,7 @@ fn changed_scene(stored: &Scene, body: SceneBody, index: &DeviceIndex) -> Result
         position,
         percent: body.percent,
         hue: body.hue,
+        kelvin: body.kelvin.unwrap_or(stored.kelvin),
         overrides: body.overrides,
         extras,
     };
@@ -189,12 +200,15 @@ async fn scene_save(
         let stored = scenes::get(tx, &id)?.ok_or_else(unknown_scene)?;
         let scene = changed_scene(&stored, body, &index)?;
         scenes::save(tx, &scene)?;
-        let params = json!({
+        let mut params = json!({
             "name": scene.name,
             "percent": scene.percent,
             "hue": scene.hue,
             "overrides": scene.overrides.len(),
         });
+        if let Some(kelvin) = scene.kelvin {
+            params["kelvin"] = json!(kelvin);
+        }
         audit_arrangement(&app, tx, &session, "scene.save", &scene.id, params)?;
         let changed = scene != stored;
         Ok((scene, changed))
@@ -232,6 +246,26 @@ mod tests {
     }
 
     #[test]
+    fn white_is_kept_unless_it_is_given() {
+        let index = legacy_seeded();
+        let stored = movie();
+        assert_eq!(stored.kelvin, Some(2200));
+        let level = |more: Value| {
+            let mut value = json!({ "name": "Movie", "percent": 10, "hue": 14, "overrides": [] });
+            value.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            changed_scene(&stored, body(value), &index)
+        };
+        assert_eq!(level(json!({})).unwrap().kelvin, Some(2200), "left out keeps it");
+        assert_eq!(level(json!({ "kelvin": 3000 })).unwrap().kelvin, Some(3000));
+        assert_eq!(level(json!({ "kelvin": null })).unwrap().kelvin, None, "null makes it a colour scene");
+        assert!(level(json!({ "kelvin": 1000 })).is_err());
+        let warm = json!([{ "target": "bulb2", "percent": 20, "hue": 0, "kelvin": 2700 }]);
+        let scene = level(json!({ "kelvin": null, "overrides": warm })).unwrap();
+        assert_eq!(scene.white_for("bulb2"), Some(2700), "one light can be white in a colour scene");
+        assert_eq!(scene.white_for("bulb1"), None);
+    }
+
+    #[test]
     fn extras_are_movies_alone_and_checked() {
         let index = legacy_seeded();
         let level =
@@ -252,7 +286,8 @@ mod tests {
     fn a_level_names_a_light_here_or_one_the_scene_already_had() {
         let index = legacy_seeded();
         let mut stored = movie();
-        stored.overrides = vec![SceneOverride { target: "wiz-a8bb50aabbcc".to_string(), percent: 5, hue: 5 }];
+        stored.overrides =
+            vec![SceneOverride { target: "wiz-a8bb50aabbcc".to_string(), percent: 5, hue: 5, kelvin: None }];
         let with = |target: &str| {
             body(json!({ "name": "Movie", "percent": 10, "hue": 14,
                          "overrides": [{ "target": target, "percent": 20, "hue": 30 }] }))

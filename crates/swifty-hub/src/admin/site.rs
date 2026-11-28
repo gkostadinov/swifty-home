@@ -197,6 +197,10 @@ pub struct SiteScene {
     pub percent: Option<u8>,
     #[serde(default)]
     pub hue: Option<u16>,
+    /// A white scene's colour temperature, 2200 to 6500 K; `0` makes it a colour
+    /// scene. Left out keeps what the hub has.
+    #[serde(default)]
+    pub kelvin: Option<u16>,
     #[serde(default)]
     pub overrides: Option<Vec<SceneOverride>>,
     #[serde(default)]
@@ -305,6 +309,7 @@ impl SiteFile {
                 position: scene.position.unwrap_or(0),
                 percent: scene.percent.unwrap_or(0),
                 hue: scene.hue.unwrap_or(0),
+                kelvin: scene.kelvin.filter(|kelvin| *kelvin != 0),
                 overrides: scene.overrides.clone().unwrap_or_default(),
                 extras: scene.extras.clone().unwrap_or_else(empty_object),
             };
@@ -403,6 +408,7 @@ pub fn export(conn: &Connection) -> rusqlite::Result<SiteFile> {
             position: Some(scene.position),
             percent: Some(scene.percent),
             hue: Some(scene.hue),
+            kelvin: Some(scene.kelvin.unwrap_or(0)),
             overrides: Some(scene.overrides),
             extras: scene.extras.as_object().is_some_and(|extras| !extras.is_empty()).then_some(scene.extras),
         })
@@ -532,6 +538,7 @@ impl SiteFile {
                 ("position", scene.position),
                 ("percent", scene.percent.map(i64::from)),
                 ("hue", scene.hue.map(i64::from)),
+                ("kelvin", scene.kelvin.map(i64::from)),
             ] {
                 if let Some(number) = number {
                     assignment(&mut out, key, &toml::Value::Integer(number));
@@ -545,6 +552,9 @@ impl SiteFile {
                         row.insert("target".into(), text(&level.target));
                         row.insert("percent".into(), toml::Value::Integer(i64::from(level.percent)));
                         row.insert("hue".into(), toml::Value::Integer(i64::from(level.hue)));
+                        if let Some(kelvin) = level.kelvin {
+                            row.insert("kelvin".into(), toml::Value::Integer(i64::from(kelvin)));
+                        }
                         toml::Value::Table(row)
                     })
                     .collect();
@@ -621,6 +631,7 @@ pub fn apply_arrangements(conn: &Connection, site: &SiteFile, now: i64, by: &str
                     position,
                     percent,
                     hue,
+                    kelvin: None,
                     overrides: Vec::new(),
                     extras: empty_object(),
                 }
@@ -637,6 +648,9 @@ pub fn apply_arrangements(conn: &Connection, site: &SiteFile, now: i64, by: &str
         }
         if let Some(hue) = wanted.hue {
             scene.hue = hue;
+        }
+        if let Some(kelvin) = wanted.kelvin {
+            scene.kelvin = (kelvin != 0).then_some(kelvin);
         }
         if let Some(overrides) = &wanted.overrides {
             scene.overrides = overrides.clone();

@@ -103,7 +103,7 @@ const INVALID: &str = "The WiZ configuration is not valid.";
 /// Why this operation cannot go to this bulb, if it cannot. Pure: the config and
 /// the adopted records are all it looks at.
 pub fn refusal(config: &WizConfig, adopted: &[DeviceRecord], device: &str, op: &Op) -> Option<String> {
-    if !matches!(op, Op::LightPower { .. } | Op::LightBrightness { .. } | Op::LightHue { .. } | Op::LightSet { .. }) {
+    if !op.is_light_op() {
         return Some("A WiZ bulb cannot do that.".to_string());
     }
     if is_discovered_id(device) {

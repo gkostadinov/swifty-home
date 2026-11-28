@@ -53,6 +53,7 @@ const FAMILY_ACTIONS: &[&str] = &[
     "light.power",
     "light.brightness",
     "light.hue",
+    "light.white",
     "lights.power",
     "lights.brightness",
     "scene.apply",

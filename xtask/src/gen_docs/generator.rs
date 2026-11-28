@@ -99,6 +99,12 @@ const CONFIRMED_WHEN: &[(&str, &str)] = &[
         "The light is on, `color` is true, `bri` matches as for `light_brightness` and `hue` equals `hue`. \
          `percent` 0 is also met by the light being off.",
     ),
+    ("light_white", "The light is on and `color` is false. A light reports no colour temperature, so `kelvin` is not compared."),
+    (
+        "light_set_white",
+        "The light is on, `color` is false and `bri` matches as for `light_brightness`. `percent` 0 is also met by the \
+         light being off.",
+    ),
     ("plug_power", "`plug.on` equals `on`."),
     ("aircon_power", "`aircon.on` equals `on`."),
     ("aircon_mode", "`aircon.mode` is `mode`."),
@@ -135,6 +141,8 @@ const OP_CLASS: &[(&str, &str)] = &[
     ("light_brightness", "light"),
     ("light_hue", "light"),
     ("light_set", "light"),
+    ("light_white", "light"),
+    ("light_set_white", "light"),
     ("plug_power", "plug"),
     ("aircon_power", "aircon"),
     ("aircon_mode", "aircon"),
@@ -169,24 +177,34 @@ const OP_CLASS: &[(&str, &str)] = &[
 /// as operations. Their plan needs the house, so it is not run here.
 const GROUP_ACTIONS: &[(&str, &str, &[&str])] = &[
     ("lights.power", "`light_power` on every light with `power`", &["light_power"]),
-    ("lights.brightness", "`light_brightness` on every light with `brightness`", &["light_brightness"]),
+    (
+        "lights.brightness",
+        "`light_brightness` on every light with `brightness`; with `kelvin`, `light_set_white` on one that also has \
+         `color`",
+        &["light_brightness", "light_set_white"],
+    ),
     (
         "scene.apply",
-        "On every light, by what it can do: `light_set`, `light_brightness`, or `light_power`",
-        &["light_set", "light_brightness", "light_power"],
+        "On every light, by what it can do: `light_set` (`light_set_white` in a white scene), `light_brightness`, or \
+         `light_power`",
+        &["light_set", "light_set_white", "light_brightness", "light_power"],
     ),
     (
         "scene.movie",
         "As `scene.apply`, then `tv_power` and `tv_input` on the first TV, and `volume_cap` on the first speaker \
          with a volume",
-        &["light_set", "light_brightness", "light_power", "tv_power", "tv_input", "volume_cap"],
+        &["light_set", "light_set_white", "light_brightness", "light_power", "tv_power", "tv_input", "volume_cap"],
     ),
     ("room.power", "`light_power` on every light in the room", &["light_power"]),
-    ("room.brightness", "`light_brightness` on every light in the room", &["light_brightness"]),
+    (
+        "room.brightness",
+        "`light_brightness` on every light in the room; with `kelvin`, `light_set_white` on one that has `color`",
+        &["light_brightness", "light_set_white"],
+    ),
     (
         "room.scene",
         "On every light in the room, as `scene.apply`; Movie also the TV and the speaker",
-        &["light_set", "light_brightness", "light_power", "tv_power", "tv_input", "volume_cap"],
+        &["light_set", "light_set_white", "light_brightness", "light_power", "tv_power", "tv_input", "volume_cap"],
     ),
 ];
 

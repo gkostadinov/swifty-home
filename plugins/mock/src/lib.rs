@@ -29,7 +29,7 @@ use serde_json::json;
 use swifty_plugin_api::{
     CapKind, Capability, ConfigField, ConfigProblem, CustomAction, DeviceClass, DeviceDecl, DeviceRecord, Driver,
     Expect, FieldKind, InstanceView, LiveContext, Manifest, Op, ParamDef, ParamKind, Plugin, PluginError, Reach,
-    Readiness, Scalar, SecretSlot, SetupFlow, Tier, API_VERSION,
+    Readiness, Scalar, SecretSlot, SetupFlow, Tier, API_VERSION, WHITE_KELVIN_MAX, WHITE_KELVIN_MIN,
 };
 
 pub use config::{default_capabilities, default_name, CapabilityRow, DeviceRow, MockConfig};
@@ -331,6 +331,13 @@ pub fn op_refusal(known: &Known, op: &Op) -> Option<String> {
         Some(_) if hue > 359 => Some("A colour is a hue angle from 0 to 359.".to_string()),
         Some(_) => None,
     };
+    let white = |kelvin: u16| match find(CapKind::Color) {
+        None => Some(CANNOT.to_string()),
+        Some(_) if !(WHITE_KELVIN_MIN..=WHITE_KELVIN_MAX).contains(&kelvin) => {
+            Some(format!("White goes from {WHITE_KELVIN_MIN} to {WHITE_KELVIN_MAX} K."))
+        }
+        Some(_) => None,
+    };
     let volume =
         |level: u8| need(CapKind::Volume).or_else(|| (level > 100).then(|| "Volume goes from 0 to 100.".to_string()));
     match op {
@@ -340,6 +347,8 @@ pub fn op_refusal(known: &Known, op: &Op) -> Option<String> {
         Op::LightBrightness { percent } => brightness(*percent),
         Op::LightHue { hue } => color(*hue),
         Op::LightSet { percent, hue } => brightness(*percent).or_else(|| color(*hue)),
+        Op::LightWhite { kelvin } => white(*kelvin),
+        Op::LightSetWhite { percent, kelvin } => brightness(*percent).or_else(|| white(*kelvin)),
         Op::AirconMode { mode } => need(CapKind::Mode).or_else(|| one_of(CapKind::Mode, mode, "mode")),
         Op::AirconFan { fan } => need(CapKind::Fan).or_else(|| one_of(CapKind::Fan, fan, "fan speed")),
         Op::AirconTemp { celsius } => match find(CapKind::Temperature) {

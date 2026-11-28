@@ -235,6 +235,17 @@ impl MockDevices {
                 *hue = *v;
                 *color = true;
             }
+            (Op::LightWhite { kelvin }, S::Light { on, hue, color, .. }) => {
+                *on = true;
+                *hue = white_hue(*kelvin);
+                *color = false;
+            }
+            (Op::LightSetWhite { percent, kelvin }, S::Light { on, bri, hue, color }) => {
+                *on = *percent > 0;
+                *bri = *percent;
+                *hue = white_hue(*kelvin);
+                *color = false;
+            }
             (Op::PlugPower { on: v }, S::Plug { on }) => *on = *v,
             (Op::AirconPower { on: v }, S::Aircon { on, .. }) => *on = *v,
             (Op::AirconMode { mode: v }, S::Aircon { mode, .. }) => *mode = Some(v.clone()),
@@ -518,5 +529,14 @@ impl MachineHost for MockDriver {
 impl AgentPairing for MockDriver {
     async fn pair_agent(&self, name: &str) -> Result<Value, DeviceError> {
         Ok(json!({ "name": name, "code": "MOCK-CODE" }))
+    }
+}
+
+/// What a white light reports as its hue, as the real bulbs do: it only tints the app.
+fn white_hue(kelvin: u16) -> u16 {
+    match kelvin {
+        0..=3500 => 34,
+        5000.. => 210,
+        _ => 40,
     }
 }

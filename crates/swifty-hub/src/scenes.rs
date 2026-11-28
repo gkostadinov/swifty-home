@@ -2,6 +2,11 @@
 //! a scene does. Stored in `scenes`, one row each, by id; the id is also the
 //! scene's target.
 //!
+//! A level is a brightness and either a colour (`hue`) or white (`kelvin`). A
+//! scene with a `kelvin` of its own is a white scene: it puts every light back to
+//! white, and a light's own level changes only its brightness (and its colour
+//! temperature, if it gives one). Applying it undoes any colour set before.
+//!
 //! A new install has the four house scenes with uniform levels. Levels for single
 //! lights arrive as overrides, from the app or from the site file. This module only
 //! stores scenes: planning what a scene does is the catalog's.
@@ -11,6 +16,7 @@ use std::collections::BTreeSet;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use swifty_plugin_api::{WHITE_KELVIN_MAX, WHITE_KELVIN_MIN};
 
 /// The highest hue, in degrees.
 pub const MAX_HUE: u16 = 359;
@@ -26,6 +32,9 @@ pub struct SceneOverride {
     /// Brightness in percent. 0 means off.
     pub percent: u8,
     pub hue: u16,
+    /// White at this colour temperature (2200 to 6500 K) instead of `hue`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kelvin: Option<u16>,
 }
 
 /// A scene as it is stored.
@@ -39,6 +48,10 @@ pub struct Scene {
     /// Brightness in percent for every light without an override. 0 means off.
     pub percent: u8,
     pub hue: u16,
+    /// A white scene: every light goes back to white at this colour temperature
+    /// (2200 to 6500 K), whatever its colour was. Absent: lights take `hue`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kelvin: Option<u16>,
     pub overrides: Vec<SceneOverride>,
     /// What else it does, as an object. Movie: `{"tv_input": "HDMI 1", "volume_cap": 30}`.
     pub extras: Value,
@@ -54,6 +67,12 @@ impl Scene {
             .map_or((self.percent, self.hue), |level| (level.percent, level.hue))
     }
 
+    /// The colour temperature this scene puts a light at, when it makes it white: its
+    /// own level's, else the scene's. `None`: the light takes its hue.
+    pub fn white_for(&self, target: &str) -> Option<u16> {
+        self.overrides.iter().find(|level| level.target == target).and_then(|level| level.kelvin).or(self.kelvin)
+    }
+
     /// What is wrong with it, if anything.
     pub fn problem(&self) -> Option<String> {
         if !is_scene_id(&self.id) {
@@ -62,7 +81,7 @@ impl Scene {
         if let Some(problem) = text_problem("name", &self.name, MAX_NAME) {
             return Some(problem);
         }
-        if let Some(problem) = level_problem(self.percent, self.hue) {
+        if let Some(problem) = level_problem(self.percent, self.hue, self.kelvin) {
             return Some(problem);
         }
         if self.overrides.len() > MAX_OVERRIDES {
@@ -76,7 +95,7 @@ impl Scene {
             if !seen.insert(level.target.as_str()) {
                 return Some(format!("{} has two levels", level.target));
             }
-            if let Some(problem) = level_problem(level.percent, level.hue) {
+            if let Some(problem) = level_problem(level.percent, level.hue, level.kelvin) {
                 return Some(format!("{}: {problem}", level.target));
             }
         }
@@ -87,9 +106,12 @@ impl Scene {
     }
 }
 
-fn level_problem(percent: u8, hue: u16) -> Option<String> {
+fn level_problem(percent: u8, hue: u16, kelvin: Option<u16>) -> Option<String> {
     if percent > 100 {
         return Some("percent is 0 to 100".to_string());
+    }
+    if kelvin.is_some_and(|kelvin| !(WHITE_KELVIN_MIN..=WHITE_KELVIN_MAX).contains(&kelvin)) {
+        return Some(format!("kelvin is {WHITE_KELVIN_MIN} to {WHITE_KELVIN_MAX}"));
     }
     (hue > MAX_HUE).then(|| format!("hue is 0 to {MAX_HUE}"))
 }
@@ -115,27 +137,46 @@ fn text_problem(field: &str, text: &str, max: usize) -> Option<String> {
         .then(|| format!("{field} must not have control characters or surrounding spaces"))
 }
 
-/// The four house scenes as a new install has them: every light at the same level.
-/// Movie also turns the TV to its first input and caps the speaker's volume.
+/// The four house scenes as a new install has them: every light at the same level,
+/// in white, so each one undoes a colour set before. Movie also turns the TV to its
+/// first input and caps the speaker's volume. The hue is what a scene had before it
+/// was white, and tints the app.
 pub fn house_scenes() -> Vec<Scene> {
-    let scene = |position: i64, id: &str, name: &str, percent: u8, hue: u16, extras: Value| Scene {
+    let scene = |position: i64, id: &str, name: &str, (percent, hue, kelvin), extras: Value| Scene {
         id: id.to_string(),
         name: name.to_string(),
         position,
         percent,
         hue,
+        kelvin,
         overrides: Vec::new(),
         extras,
     };
     vec![
-        scene(0, "evening", "Evening", 40, 34, json!({})),
-        scene(1, "focus", "Focus", 90, 52, json!({})),
-        scene(2, "all_off", "All off", 0, 0, json!({})),
-        scene(3, "movie", "Movie", 10, 14, json!({ "tv_input": "HDMI 1", "volume_cap": 30 })),
+        scene(0, "evening", "Evening", (40, 34, Some(2700)), json!({})),
+        scene(1, "focus", "Focus", (90, 52, Some(4000)), json!({})),
+        scene(2, "all_off", "All off", (0, 0, None), json!({})),
+        scene(3, "movie", "Movie", (10, 14, Some(2200)), json!({ "tv_input": "HDMI 1", "volume_cap": 30 })),
     ]
 }
 
-/// Adds each house scene that is not there yet. A scene that exists keeps its levels.
+/// Makes each house scene white that still has the level it was shipped with:
+/// version 8 of the store, for a new install and an existing one alike. A scene the
+/// owner gave another level, or that is white already, is left as it is.
+pub fn whiten_house_scenes(conn: &Connection) -> rusqlite::Result<()> {
+    for scene in house_scenes() {
+        if let Some(kelvin) = scene.kelvin {
+            conn.execute(
+                "UPDATE scenes SET kelvin = ?1 WHERE id = ?2 AND percent = ?3 AND hue = ?4 AND kelvin IS NULL",
+                params![kelvin, scene.id, scene.percent, scene.hue],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Adds each house scene that is not there yet, as the version 4 store had them
+/// (colour levels; version 8 makes them white). A scene that exists keeps its levels.
 pub fn insert_house_scenes(conn: &Connection) -> rusqlite::Result<()> {
     for scene in house_scenes() {
         conn.execute(
@@ -147,7 +188,7 @@ pub fn insert_house_scenes(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-const COLUMNS: &str = "id, name, position, percent, hue, overrides, extras";
+const COLUMNS: &str = "id, name, position, percent, hue, overrides, extras, kelvin";
 
 fn json_column<T: serde::de::DeserializeOwned>(row: &Row<'_>, index: usize) -> rusqlite::Result<T> {
     let text: String = row.get(index)?;
@@ -164,6 +205,7 @@ fn scene_from_row(row: &Row<'_>) -> rusqlite::Result<Scene> {
         hue: row.get(4)?,
         overrides: json_column(row, 5)?,
         extras: json_column(row, 6)?,
+        kelvin: row.get(7)?,
     })
 }
 
@@ -192,10 +234,20 @@ pub fn save(conn: &Connection, scene: &Scene) -> rusqlite::Result<()> {
     let overrides =
         serde_json::to_string(&scene.overrides).map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
     conn.execute(
-        "INSERT INTO scenes (id, name, position, percent, hue, overrides, extras) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        "INSERT INTO scenes (id, name, position, percent, hue, overrides, extras, kelvin)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
          ON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position, percent = excluded.percent,
-             hue = excluded.hue, overrides = excluded.overrides, extras = excluded.extras",
-        params![scene.id, scene.name, scene.position, scene.percent, scene.hue, overrides, scene.extras.to_string()],
+             hue = excluded.hue, overrides = excluded.overrides, extras = excluded.extras, kelvin = excluded.kelvin",
+        params![
+            scene.id,
+            scene.name,
+            scene.position,
+            scene.percent,
+            scene.hue,
+            overrides,
+            scene.extras.to_string(),
+            scene.kelvin
+        ],
     )?;
     Ok(())
 }
@@ -250,7 +302,7 @@ mod tests {
     #[test]
     fn adding_the_house_scenes_again_keeps_what_was_set() {
         let (_dir, store) = store();
-        let levels = [SceneOverride { target: "bulb3".to_string(), percent: 0, hue: 0 }];
+        let levels = [SceneOverride { target: "bulb3".to_string(), percent: 0, hue: 0, kelvin: None }];
         assert!(store.with(|conn| set_levels(conn, "evening", 40, 34, &levels)).unwrap());
         store.with(insert_house_scenes).unwrap();
         let evening = store.with(|conn| get(conn, "evening")).unwrap().unwrap();
@@ -263,8 +315,8 @@ mod tests {
     fn levels_are_set_and_the_rest_of_the_scene_stays() {
         let (_dir, store) = store();
         let overrides = [
-            SceneOverride { target: "bulb2".to_string(), percent: 35, hue: 30 },
-            SceneOverride { target: "wiz-a8bb50aabbcc".to_string(), percent: 25, hue: 14 },
+            SceneOverride { target: "bulb2".to_string(), percent: 35, hue: 30, kelvin: None },
+            SceneOverride { target: "wiz-a8bb50aabbcc".to_string(), percent: 25, hue: 14, kelvin: None },
         ];
         assert!(store.with(|conn| set_levels(conn, "movie", 12, 20, &overrides)).unwrap());
         let movie = store.with(|conn| get(conn, "movie")).unwrap().unwrap();
@@ -283,6 +335,7 @@ mod tests {
             position: 1,
             percent: 70,
             hue: 40,
+            kelvin: Some(3000),
             overrides: Vec::new(),
             extras: json!({}),
         };
@@ -297,7 +350,8 @@ mod tests {
     fn a_wrong_scene_is_refused_and_nothing_is_written() {
         let (_dir, store) = store();
         let good = store.with(|conn| get(conn, "focus")).unwrap().unwrap();
-        let level = |target: &str, percent, hue| SceneOverride { target: target.to_string(), percent, hue };
+        let level =
+            |target: &str, percent, hue| SceneOverride { target: target.to_string(), percent, hue, kelvin: None };
         let wrong = [
             Scene { id: "Focus".to_string(), ..good.clone() },
             Scene { id: String::new(), ..good.clone() },

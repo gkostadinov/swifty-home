@@ -17,7 +17,15 @@ fn brightness_matches(reported: u8, requested: u8) -> bool {
 impl Op {
     /// Whether this sets one light.
     pub fn is_light_op(&self) -> bool {
-        matches!(self, Op::LightPower { .. } | Op::LightBrightness { .. } | Op::LightHue { .. } | Op::LightSet { .. })
+        matches!(
+            self,
+            Op::LightPower { .. }
+                | Op::LightBrightness { .. }
+                | Op::LightHue { .. }
+                | Op::LightSet { .. }
+                | Op::LightWhite { .. }
+                | Op::LightSetWhite { .. }
+        )
     }
 
     /// Whether this sets something on an air conditioner.
@@ -56,6 +64,11 @@ impl Op {
             (Op::LightHue { hue }, S::Light { on, hue: now, color, .. }) => *on && *color && now == hue,
             (Op::LightSet { percent, hue }, S::Light { on, bri, hue: now, color }) => {
                 (*on && *color && brightness_matches(*bri, *percent) && now == hue) || (*percent == 0 && !*on)
+            }
+            // A light reports no colour temperature: white is what can be read back.
+            (Op::LightWhite { .. }, S::Light { on, color, .. }) => *on && !*color,
+            (Op::LightSetWhite { percent, .. }, S::Light { on, bri, color, .. }) => {
+                (*on && !*color && brightness_matches(*bri, *percent)) || (*percent == 0 && !*on)
             }
             (Op::PlugPower { on }, S::Plug { on: now }) => now == on,
             (Op::AirconPower { on }, S::Aircon { on: now, .. }) => now == on,

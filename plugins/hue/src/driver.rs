@@ -188,13 +188,17 @@ impl Driver for HueDriver {
             return Err(DeviceError::Disabled(reason));
         }
         let number = self.known_number(device)?;
-        let body =
+        let mut body =
             protocol::wire_state(op).ok_or_else(|| DeviceError::Disabled("A Hue light cannot do that.".to_string()))?;
         if body.get("hue").is_some() {
             let light = self.fetch(&format!("/lights/{number}")).await?;
             if !protocol::has_colour(&light) {
                 return Err(DeviceError::Disabled(NO_COLOUR.to_string()));
             }
+        }
+        if body.get("ct").is_some() {
+            let light = self.fetch(&format!("/lights/{number}")).await?;
+            body = protocol::fit_white(body, &light);
         }
         let url = self.http.url(&self.path(&format!("/lights/{number}/state")))?;
         let reply = self.http.send(self.http.put(url).json(&body)).await?;

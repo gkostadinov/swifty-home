@@ -12,6 +12,17 @@ this is that hub, rebuilt around plugins and made ready for any house.
 
 ### Added
 
+- **White lights.** `light.white` (`kelvin` 2200 to 6500, neutral 4000 when left out)
+  puts a light that shows colour back to white: Hue uses its white mode (`ct`), or no
+  saturation on a light with colour only, and WiZ its `temp`. It takes the same lights as
+  `light.hue` and follows the same family and display sharing. `lights.brightness` and
+  `room.brightness` take an optional `kelvin` that also turns coloured lights white. A
+  house scene with a `kelvin` is a white scene: every light goes back to white at its
+  level, so applying it undoes any colour; Evening (2700 K), Focus (4000 K) and Movie
+  (2200 K) are white unless their level was changed. A room scene saves a white light as
+  white. Voice, the web app and Swifty say "warm white", "white" and "cool white" as
+  2700, 4000 and 6500 K instead of a hue. Plugin API: `Op::LightWhite` and
+  `Op::LightSetWhite`. Database version 8 adds `scenes.kelvin`. API 1.3.
 - **Sharing, device by device.** The owner chooses what family members and wall
   displays may use, per device: hidden, see or control, under **More → Sharing** or on
   the device's page (`PUT /api/v1/devices/{target}/sharing`; the owner's

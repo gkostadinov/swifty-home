@@ -584,10 +584,10 @@ const HUE_NAMES: &[(&str, i64)] = &[
     ("blue", 225),
     ("purple", 270),
     ("pink", 320),
-    ("warm", 34),
-    ("cool", 210),
-    ("white", 40),
 ];
+/// Whites, as `light.white`'s colour temperature. "Warm white" and "cool white"
+/// find their first word before "white".
+const WHITE_NAMES: &[(&str, i64)] = &[("warm", 2700), ("cool", 6500), ("white", 4000)];
 const PAGES: &[&str] = &["deck", "monitor", "control", "preview", "iot", "log", "keys"];
 
 const NO_PRINTER: &str = "There is no printer here.";
@@ -1369,6 +1369,7 @@ fn classify_lights(w: &Words<'_>) -> Resolution {
     }
     let value = numbers.last().copied();
     let colour = HUE_NAMES.iter().find(|(name, _)| w.has(name));
+    let white = WHITE_NAMES.iter().find(|(name, _)| w.has(name));
 
     if !all && named.len() != 1 {
         let build = |light: &SpokenDevice| {
@@ -1433,6 +1434,10 @@ fn classify_lights(w: &Words<'_>) -> Resolution {
     let (target, name) = (&light.target, &light.name);
     if let Some((colour, hue)) = colour {
         return action(candidate("light.hue", target, json!({ "hue": hue }), format!("Set {name} colour to {colour}")));
+    }
+    if let Some((word, kelvin)) = white {
+        let shade = if *word == "white" { "white".to_string() } else { format!("{word} white") };
+        return action(candidate("light.white", target, json!({ "kelvin": kelvin }), format!("Set {name} to {shade}")));
     }
     if off {
         return action(candidate("light.power", target, json!({ "on": false }), format!("Turn off {name}")));
@@ -1528,7 +1533,7 @@ fn alternatives(chosen: Candidate, w: &Words<'_>) -> Vec<Candidate> {
             Some(verb) => w.named_vms().into_iter().map(|vm| vm_candidate(verb, vm)).collect(),
             None => Vec::new(),
         },
-        "light.power" | "light.brightness" | "light.hue" if w.named_lights().len() > 1 => {
+        "light.power" | "light.brightness" | "light.hue" | "light.white" if w.named_lights().len() > 1 => {
             let chosen_name = w.lexicon.device(&chosen.target).map(|light| light.name.as_str()).unwrap_or_default();
             w.named_lights()
                 .into_iter()
@@ -2016,7 +2021,15 @@ mod tests {
         let c = resolved("set bulb 2 to 30");
         assert_eq!((c.action, c.target.as_str(), c.params), ("light.brightness", "bulb2", json!({ "percent": 30 })));
         let c = resolved("bulb 2 warm");
-        assert_eq!((c.action, c.params), ("light.hue", json!({ "hue": 34 })));
+        assert_eq!((c.action, c.params), ("light.white", json!({ "kelvin": 2700 })));
+        let c = resolved("bulb 2 white");
+        assert_eq!((c.action, c.target.as_str(), c.params), ("light.white", "bulb2", json!({ "kelvin": 4000 })));
+        let c = resolved("set bulb 2 to cool white");
+        assert_eq!((c.action, c.params), ("light.white", json!({ "kelvin": 6500 })));
+        let c = resolved("bulb 2 warm white");
+        assert_eq!((c.action, c.params), ("light.white", json!({ "kelvin": 2700 })));
+        let c = resolved("bulb 2 blue");
+        assert_eq!((c.action, c.params), ("light.hue", json!({ "hue": 225 })), "a colour is still a colour");
         let c = resolved("tv hdmi 2");
         assert_eq!((c.action, c.params), ("tv.input", json!({ "input": "HDMI 2" })));
         let c = resolved("scene movie");

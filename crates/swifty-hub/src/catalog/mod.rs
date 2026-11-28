@@ -30,8 +30,8 @@ pub use describe::{
     NODE_REBOOT_WARNING, NODE_SHUTDOWN_WARNING,
 };
 pub use plan::{
-    applies_a_scene, every_light, expand_target, movie_in_room, movie_tv, plan, reaches_every_light, within_reach,
-    Context, Step,
+    applies_a_scene, brightness_op, every_light, expand_target, kelvin, movie_in_room, movie_tv, plan,
+    reaches_every_light, within_reach, Context, Step,
 };
 
 /// What an action may be aimed at.
@@ -439,9 +439,11 @@ pub(crate) mod tests {
     }
 
     /// The house scenes with a level of their own for some bulbs, as the site file
-    /// gives them: the scene's level is the first bulb's.
+    /// gives them: the scene's level is the first bulb's. Colour scenes, as the legacy
+    /// house had them.
     pub(crate) fn scenes() -> Vec<Scene> {
-        let level = |bulb: u8, percent, hue| SceneOverride { target: format!("bulb{bulb}"), percent, hue };
+        let level =
+            |bulb: u8, percent, hue| SceneOverride { target: format!("bulb{bulb}"), percent, hue, kelvin: None };
         crate::scenes::house_scenes()
             .into_iter()
             .map(|scene| {
@@ -451,7 +453,7 @@ pub(crate) mod tests {
                     "movie" => vec![level(2, 8, 14), level(3, 0, 0), level(4, 0, 0)],
                     _ => Vec::new(),
                 };
-                Scene { overrides, ..scene }
+                Scene { overrides, kelvin: None, ..scene }
             })
             .collect()
     }

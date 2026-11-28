@@ -8,7 +8,12 @@ import {roomOf} from '../ui/sheets.js';
 import {placeName} from '../pages/rooms.js';
 
 /* ============================================================ the action catalogue. Each entry names a real action; its tier comes from the server */
-const HUES=[['warm',34],['cool',210],['red',0],['orange',28],['yellow',52],['green',120],['blue',225],['purple',270],['pink',320]];
+const HUES=[['red',0],['orange',28],['yellow',52],['green',120],['blue',225],['purple',270],['pink',320]];
+/* whites, sent as light.white: a name, the colour temperature, and the hue a white light reads back as, which only tints the page */
+const WHITES=[['warm white',2700,34],['white',4000,40],['cool white',6500,210]];
+const whiteSaid=text=>/\bwarm\b/.test(text)?WHITES[0]:/\bcool\b/.test(text)?WHITES[2]:/\bwhite\b/.test(text)?WHITES[1]:null;
+/* the white a light shows, from the hue it reads back as */
+const kelvinOf=hue=>{const w=WHITES.find(x=>x[2]===hue);return w?w[1]:4000};
 const levelOf=id=>{const d=CAT[id];const t=d?d.tier:1;return t===3?'critical':t===2?'confirm':t==='S'?'hold':'plain'};
 const A=o=>{o.level=o.level||levelOf(o.action);return o};
 const place=(key,room)=>({name:placeName(key),t:targetOfKey(key)});
@@ -18,6 +23,7 @@ const portion=g=>{const all=portions();const want=g||all[0];return all.reduce((b
 const ACT={
   bulbOn(n,on){const b=bulbById(n);const nm=bulbName(b);return A({action:'light.power',target:b.target,params:{on},cls:'light',key:'bulb'+n,label:(on?'Turn on':'Turn off')+' '+nm,targetName:nm,deviceName:nm.toLowerCase(),stillText:b.known?(b.on?'on at '+b.bri+'%':'off'):'',lean:{on:on?1:0},doneText:on?'On':'Off'})},
   bulbBri(n,v){const b=bulbById(n);const nm=bulbName(b);v=clamp(Math.round(v),0,100);if(v===0)return ACT.bulbOn(n,false);return A({action:'light.brightness',target:b.target,params:{percent:v},cls:'light',key:'bulb'+n,label:'Set '+nm+' to '+v+'%',targetName:nm,deviceName:nm.toLowerCase(),stillText:b.known?(b.on?'at '+b.bri+'%':'off'):'',lean:{bri:v,on:1},doneText:v+'%'})},
+  bulbWhite(n,k,name){const b=bulbById(n);const nm=bulbName(b);return A({action:'light.white',target:b.target,params:{kelvin:k},cls:'light',key:'bulb'+n,label:'Set '+nm+' to '+name,targetName:nm,deviceName:nm.toLowerCase(),stillText:'its colour',lean:{on:1},doneText:name.charAt(0).toUpperCase()+name.slice(1)})},
   bulbHue(n,h,name){const b=bulbById(n);const nm=bulbName(b);return A({action:'light.hue',target:b.target,params:{hue:h},cls:'light',key:'bulb'+n,label:'Set '+nm+' to '+name,targetName:nm,deviceName:nm.toLowerCase(),stillText:'its colour',lean:{hue:h,on:1},doneText:name})},
   lightsLevel(v){v=clamp(Math.round(v),0,100);return A(v===0?{action:'lights.power',target:'all_bulbs',params:{on:false},cls:'light',key:'lights',label:'Turn off the lights',targetName:'Lights',deviceName:'lights',stillText:'as they were',lean:{on:0},doneText:'Off'}:{action:'lights.brightness',target:'all_bulbs',params:{percent:v},cls:'light',key:'lights',label:'Set the lights to '+v+'%',targetName:'Lights',deviceName:'lights',stillText:'as they were',lean:{bri:v,on:1},doneText:v+'%'})},
   /* one room only: dragging the Bedroom tile, or saying "dim the bedroom lights", never touches another room */
@@ -27,7 +33,7 @@ const ACT={
   renameDevice(t,name){const old=nameOf(t);return {level:'plain',owner:true,cls:'local',key:'name-'+t,label:'Rename '+old+' to '+name,targetName:old,deviceName:'device list',local:async()=>{await api('PUT','/devices/'+enc(t)+'/name',{name});if(LAST[t])LAST[t].name=name;if(DEVINFO[t])DEVINFO[t].name=name;applyState({live:S.live,devices:LAST})},doneText:'Renamed'}},
   reorder(order){return {level:'plain',owner:true,cls:'local',key:'rooms-order',label:'Reorder the rooms',targetName:'Rooms',deviceName:'room list',local:async()=>{await api('PUT','/rooms/order',{rooms:order.map(n=>roomByName(n).id)});await loadRooms()},doneText:'Reordered'}},
   pin(room,on){const who=person();const prev=pinnedRoom();const id=roomByName(room).id;return {level:'plain',cls:'local',key:'pin-'+slug(room),label:(on?'Open Home on the '+room+' for ':'Stop opening Home on the '+room+' for ')+who.name,targetName:room,deviceName:'home screen',local:async()=>{const r=await api('PUT','/me/pinned-rooms',{rooms:on?[id]:[]});setPrefs(r.preferences||PREFS)},doneText:on?'Home opens here':'Done',onDone(){if(on)setPick(room);toast(on?(prev&&prev!==room?`Home opens on the ${room} now, not the ${prev}.`:`Home opens on the ${room} now.`):`Home no longer opens on the ${room}.`,'ok')}}},
-  saveRoomScene(room){const bs=roomBulbs(room);const r=roomByName(room);return {level:'plain',cls:'local',owner:true,key:'scene-'+slug(room),label:'Save the '+room+' levels as its scene',targetName:room,deviceName:'scene list',local:async()=>{if(!bs.every(b=>b.known))throw new ApiErr(0,'not_reporting','Those lights are not reporting, so there are no levels to save.');await api('POST','/rooms/'+enc(r.id)+'/scenes',{name:'Saved',settings:bs.map(b=>({target:b.target,percent:b.on?b.bri:0,hue:b.hue}))});await loadRooms()},doneText:'Saved'}},
+  saveRoomScene(room){const bs=roomBulbs(room);const r=roomByName(room);return {level:'plain',cls:'local',owner:true,key:'scene-'+slug(room),label:'Save the '+room+' levels as its scene',targetName:room,deviceName:'scene list',local:async()=>{if(!bs.every(b=>b.known))throw new ApiErr(0,'not_reporting','Those lights are not reporting, so there are no levels to save.');await api('POST','/rooms/'+enc(r.id)+'/scenes',{name:'Saved',settings:bs.map(b=>Object.assign({target:b.target,percent:b.on?b.bri:0,hue:b.hue},b.on&&!b.color?{kelvin:kelvinOf(b.hue)}:{}))});await loadRooms()},doneText:'Saved'}},
   approve(id){const v=vmById(id);return A({action:'machine.approve',target:v.id,params:{},cls:'local',owner:true,key:'approve-'+v.id,label:'Approve '+v.name,targetName:v.name,deviceName:T.hostName,doneText:'Approved. It can start now.'})},
   vol(v){v=clamp(Math.round(v),0,100);return A({action:'speaker.volume',target:D.speaker.target,params:{level:v},cls:'audio',key:'speaker',label:'Set the volume to '+v,targetName:D.speaker.name,deviceName:'speaker',stillText:D.speaker.known?'at '+D.speaker.vol:'',lean:{vol:v},doneText:'Volume '+v})},
   mute(m){return A({action:'speaker.mute',target:D.speaker.target,params:{muted:m},cls:'audio',key:'speaker',label:(m?'Mute':'Unmute')+' the speaker',targetName:D.speaker.name,deviceName:'speaker',stillText:D.speaker.known?(D.speaker.mute?'muted':'at '+D.speaker.vol):'',lean:{mute:m},doneText:m?'Muted':'Unmuted'})},
@@ -64,4 +70,4 @@ const ACT={
   integration(id,target,params,label){return A({action:id,target,params:params||{},cls:'key',owner:true,key:'plugin-'+target,label,holdLabel:'Hold to continue',targetName:label,deviceName:'hub',pkLabel:'Touch to confirm with your passkey',doneText:'Done'})}
 };
 
-export {HUES,A,ACT,portions};
+export {HUES,WHITES,whiteSaid,A,ACT,portions};

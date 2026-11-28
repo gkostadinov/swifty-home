@@ -141,6 +141,10 @@ impl MockBulb {
                         bulb.rgb = Some((r, g, b));
                         bulb.temp = None;
                     }
+                    if let Some(temp) = params["temp"].as_u64() {
+                        bulb.temp = Some(temp);
+                        bulb.rgb = None;
+                    }
                 }
                 json!({ "method": "setPilot", "env": "pro", "result": { "success": true } })
             }

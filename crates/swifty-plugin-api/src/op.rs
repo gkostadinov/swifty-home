@@ -7,6 +7,13 @@ use serde::{Deserialize, Serialize};
 use crate::examples::text;
 use crate::Examples;
 
+/// The warmest white a light is asked for, in kelvin.
+pub const WHITE_KELVIN_MIN: u16 = 2200;
+/// The coolest white a light is asked for, in kelvin.
+pub const WHITE_KELVIN_MAX: u16 = 6500;
+/// Neutral white, when no colour temperature is asked for.
+pub const NEUTRAL_WHITE_KELVIN: u16 = 4000;
+
 /// A plain value in a custom action's arguments or a custom state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -50,6 +57,20 @@ pub enum Op {
         percent: u8,
         /// Colour as a hue angle in degrees, 0..=359.
         hue: u16,
+    },
+    /// Puts one light back to white, at this colour temperature, and turns it on.
+    /// A light with a white mode uses it; one with only colour shows white at no
+    /// saturation. It then reads back with `color: false`.
+    LightWhite {
+        /// Colour temperature in kelvin, [`WHITE_KELVIN_MIN`]..=[`WHITE_KELVIN_MAX`].
+        kelvin: u16,
+    },
+    /// Sets one light's brightness and white at once. Zero brightness turns it off.
+    LightSetWhite {
+        /// Brightness in percent.
+        percent: u8,
+        /// Colour temperature in kelvin, [`WHITE_KELVIN_MIN`]..=[`WHITE_KELVIN_MAX`].
+        kelvin: u16,
     },
     /// Switches a smart socket.
     PlugPower {
@@ -161,6 +182,8 @@ impl Examples for Op {
             Op::LightBrightness { percent: 40 },
             Op::LightHue { hue: 210 },
             Op::LightSet { percent: 60, hue: 30 },
+            Op::LightWhite { kelvin: 2700 },
+            Op::LightSetWhite { percent: 80, kelvin: 4000 },
             Op::PlugPower { on: true },
             Op::AirconPower { on: true },
             Op::AirconMode { mode: text("cool") },

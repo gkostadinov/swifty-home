@@ -284,7 +284,7 @@ short:
 <!-- quote plugins/wiz/src/lib.rs "pub fn refusal(config: &WizConfig" "=}" -->
 ```rust
 pub fn refusal(config: &WizConfig, adopted: &[DeviceRecord], device: &str, op: &Op) -> Option<String> {
-    if !matches!(op, Op::LightPower { .. } | Op::LightBrightness { .. } | Op::LightHue { .. } | Op::LightSet { .. }) {
+    if !op.is_light_op() {
         return Some("A WiZ bulb cannot do that.".to_string());
     }
     if is_discovered_id(device) {

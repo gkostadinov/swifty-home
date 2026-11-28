@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::Value;
-use swifty_plugin_api::{CapKind, Capability, DeviceClass, Op, Scalar};
+use swifty_plugin_api::{CapKind, Capability, DeviceClass, Op, Scalar, NEUTRAL_WHITE_KELVIN};
 
 use super::{ActionDef, Invalid};
 use crate::runtime::index::{DeviceIndex, IndexedDevice};
@@ -118,14 +118,18 @@ pub fn within_reach(device: &IndexedDevice, percent: u8) -> u8 {
 }
 
 /// The step that puts one light at a level: off at 0, otherwise as much of the
-/// brightness and colour as the light can take.
-fn set_light(index: &DeviceIndex, target: &str, (percent, hue): (u8, u16)) -> Option<Step> {
+/// brightness and colour as the light can take. With `white`, a light that shows
+/// colour goes back to white at that colour temperature instead of taking `hue`.
+fn set_light(index: &DeviceIndex, target: &str, (percent, hue): (u8, u16), white: Option<u16>) -> Option<Step> {
     let device = index.get(target)?;
     let percent = within_reach(device, percent);
     let op = if percent == 0 {
         device.has(CapKind::Power).then_some(Op::LightPower { on: false })?
     } else if device.has(CapKind::Brightness) && device.has(CapKind::Color) {
-        Op::LightSet { percent, hue }
+        match white {
+            Some(kelvin) => Op::LightSetWhite { percent, kelvin },
+            None => Op::LightSet { percent, hue },
+        }
     } else if device.has(CapKind::Brightness) {
         Op::LightBrightness { percent }
     } else {
@@ -136,7 +140,11 @@ fn set_light(index: &DeviceIndex, target: &str, (percent, hue): (u8, u16)) -> Op
 
 /// Each light at the scene's level for it: its own, or the scene's.
 fn scene_steps(scene: &Scene, context: &Context<'_>) -> Vec<Step> {
-    context.lights.iter().filter_map(|light| set_light(context.index, light, scene.level_for(light))).collect()
+    context
+        .lights
+        .iter()
+        .filter_map(|light| set_light(context.index, light, scene.level_for(light), scene.white_for(light)))
+        .collect()
 }
 
 /// What Movie does once the lights are set: the first TV on, at the scene's input,
@@ -159,7 +167,7 @@ fn movie_tail(scene: &Scene, index: &DeviceIndex) -> Vec<Step> {
 /// the TV and the speaker as everywhere.
 pub fn movie_in_room(scene: &Scene, index: &DeviceIndex, lights: &[String]) -> Vec<Step> {
     let mut steps: Vec<Step> =
-        lights.iter().filter_map(|light| set_light(index, light, (scene.percent, scene.hue))).collect();
+        lights.iter().filter_map(|light| set_light(index, light, (scene.percent, scene.hue), scene.kelvin)).collect();
     steps.extend(movie_tail(scene, index));
     steps
 }
@@ -170,6 +178,21 @@ fn int(params: &Value, name: &str) -> Result<i64, Invalid> {
 
 fn word(params: &Value, name: &str) -> Result<String, Invalid> {
     params.get(name).and_then(Value::as_str).map(str::to_string).ok_or_else(|| Invalid(format!("{name} is required")))
+}
+
+/// The `kelvin` a white is asked for, if it is given.
+pub fn kelvin(params: &Value) -> Option<u16> {
+    params.get("kelvin").and_then(Value::as_u64).map(|kelvin| kelvin as u16)
+}
+
+/// One light at a brightness, back to white at `kelvin` when it is given and the
+/// light shows colour: what `lights.brightness` and `room.brightness` send.
+pub fn brightness_op(device: Option<&IndexedDevice>, percent: u8, white: Option<u16>) -> Op {
+    let percent = device.map_or(percent, |device| within_reach(device, percent));
+    match (white, device.is_some_and(|device| device.has(CapKind::Color))) {
+        (Some(kelvin), true) => Op::LightSetWhite { percent, kelvin },
+        _ => Op::LightBrightness { percent },
+    }
 }
 
 fn boolean(params: &Value, name: &str) -> Result<bool, Invalid> {
@@ -207,15 +230,16 @@ pub fn plan(def: &ActionDef, target: &str, params: &Value, context: &Context<'_>
         "light.power" => one(Op::LightPower { on: boolean(params, "on")? }),
         "light.brightness" => one(Op::LightBrightness { percent: int(params, "percent")? as u8 }),
         "light.hue" => one(Op::LightHue { hue: int(params, "hue")? as u16 }),
+        "light.white" => one(Op::LightWhite { kelvin: kelvin(params).unwrap_or(NEUTRAL_WHITE_KELVIN) }),
         "lights.power" => {
             let on = boolean(params, "on")?;
             Ok(lights_with(CapKind::Power).map(|light| step(light, Op::LightPower { on })).collect())
         }
         "lights.brightness" => {
             let percent = int(params, "percent")? as u8;
-            let at = |light: &String| context.index.get(light).map_or(percent, |device| within_reach(device, percent));
+            let white = kelvin(params);
             Ok(lights_with(CapKind::Brightness)
-                .map(|light| step(light, Op::LightBrightness { percent: at(light) }))
+                .map(|light| step(light, brightness_op(context.index.get(light), percent, white)))
                 .collect())
         }
         "speaker.volume" => one(Op::Volume { level: int(params, "level")? as u8 }),
@@ -284,6 +308,57 @@ mod tests {
     }
 
     #[test]
+    fn a_white_scene_puts_every_light_back_to_white() {
+        let index = house();
+        let added = [WIZ_LIGHT.to_string(), HUE_LIGHT.to_string()];
+        let lights = every_light(&index, &added);
+        let mut evening = scene("evening");
+        evening.kelvin = Some(2700);
+        evening.overrides[2].kelvin = Some(5000);
+        let context = Context { index: &index, lights: &lights, scene: Some(&evening) };
+        let steps = plan(find("scene.apply").unwrap(), "evening", &json!({}), &context).unwrap();
+        let ops: Vec<(&str, Op)> = steps.iter().map(|step| (step.target.as_str(), step.op.clone())).collect();
+        assert_eq!(
+            ops,
+            [
+                ("bulb1", Op::LightSetWhite { percent: 40, kelvin: 2700 }),
+                ("bulb2", Op::LightSetWhite { percent: 35, kelvin: 2700 }),
+                ("bulb3", Op::LightPower { on: false }),
+                ("bulb4", Op::LightSetWhite { percent: 25, kelvin: 5000 }),
+                (WIZ_LIGHT, Op::LightSetWhite { percent: 40, kelvin: 2700 }),
+                (HUE_LIGHT, Op::LightSetWhite { percent: 40, kelvin: 2700 }),
+            ],
+            "a light's own level gives its brightness, and its kelvin when it has one"
+        );
+        // Movie in one room too.
+        let mut movie_scene = scene("movie");
+        movie_scene.kelvin = Some(2200);
+        let in_room = movie_in_room(&movie_scene, &index, &["bulb2".to_string()]);
+        assert_eq!(in_room[0].op, Op::LightSetWhite { percent: 10, kelvin: 2200 });
+    }
+
+    #[test]
+    fn white_is_one_light_or_every_light_at_a_brightness() {
+        let index = house();
+        let added = [WIZ_LIGHT.to_string(), HUE_LIGHT.to_string()];
+        let run = |action: &str, target: &str, params: Value| {
+            plan_in(&index, find(action).unwrap(), target, &params, &added).unwrap()
+        };
+        assert_eq!(run("light.white", "bulb1", json!({})), [step("bulb1", Op::LightWhite { kelvin: 4000 })]);
+        assert_eq!(run("light.white", HUE_LIGHT, json!({ "kelvin": 6500 }))[0].op, Op::LightWhite { kelvin: 6500 });
+        let warm = run("lights.brightness", "all_bulbs", json!({ "percent": 5, "kelvin": 2700 }));
+        assert_eq!(warm.len(), 6);
+        assert_eq!(warm[0].op, Op::LightSetWhite { percent: 10, kelvin: 2700 }, "raised to what a WiZ light dims to");
+        assert!(warm.iter().all(|step| matches!(step.op, Op::LightSetWhite { kelvin: 2700, .. })), "{warm:?}");
+        let plain = run("lights.brightness", "all_bulbs", json!({ "percent": 50 }));
+        assert!(plain.iter().all(|step| step.op == Op::LightBrightness { percent: 50 }), "no kelvin, no colour change");
+        // A light that shows no colour only takes the brightness.
+        let dim = device("dim", "wiz", DeviceClass::Light, vec![Capability::Power, Capability::Brightness { min: 1 }]);
+        assert_eq!(brightness_op(Some(&dim), 30, Some(2700)), Op::LightBrightness { percent: 30 });
+        assert_eq!(brightness_op(None, 30, Some(2700)), Op::LightBrightness { percent: 30 });
+    }
+
+    #[test]
     fn a_scene_is_planned_from_its_stored_level_and_overrides() {
         let index = house();
         let added = [WIZ_LIGHT.to_string(), HUE_LIGHT.to_string()];
@@ -301,12 +376,12 @@ mod tests {
             ]
         );
 
-        // A new install's scene has one level for every light.
+        // A new install's scene has one level for every light, in white.
         let uniform = house_scenes().into_iter().find(|scene| scene.id == "evening").unwrap();
         let lights = every_light(&index, &added);
         let context = Context { index: &index, lights: &lights, scene: Some(&uniform) };
         let steps = plan(find("scene.apply").unwrap(), "evening", &json!({}), &context).unwrap();
-        assert!(steps.iter().all(|step| step.op == Op::LightSet { percent: 40, hue: 34 }), "{steps:?}");
+        assert!(steps.iter().all(|step| step.op == Op::LightSetWhite { percent: 40, kelvin: 2700 }), "{steps:?}");
 
         // A scene that is not stored, or another one, is not planned.
         let none = Context { scene: None, ..context };

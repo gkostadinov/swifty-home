@@ -10,7 +10,7 @@ The hub owns the actions. A plugin never sees an action, a tier or a person: it 
 
 | Class | Meaning | State it reports | Seen by default by | Approval | Standard actions |
 | --- | --- | --- | --- | --- | --- |
-| `light` | A light that can be switched, dimmed and perhaps coloured. | `light` | family | no | `light.power`, `light.brightness`, `light.hue` |
+| `light` | A light that can be switched, dimmed and perhaps coloured. | `light` | family | no | `light.power`, `light.brightness`, `light.hue`, `light.white` |
 | `bridge` | A bridge that other devices are reached through, such as a Hue Bridge. | `bridge` | family | no | none; reads, and custom actions |
 | `plug` | A smart socket. | `plug` | owner | no | `plug.power` |
 | `aircon` | An air conditioner. | `aircon` | owner | no | `ac.power`, `ac.mode`, `ac.temperature`, `ac.fan` |
@@ -35,7 +35,7 @@ A device lists what it can do in `DeviceDecl::capabilities`. An action that name
 | --- | --- | --- | --- |
 | `power` | `{"cap":"power"}` | Light, Plug, Aircon or Tv power. | `light.power`, `plug.power`, `ac.power`, `tv.power` |
 | `brightness` | `{"cap":"brightness","min":10}` | Dimming. WiZ: 10. | `light.brightness` |
-| `color` | `{"cap":"color"}` | Colour, as a hue angle 0..=359. | `light.hue` |
+| `color` | `{"cap":"color"}` | Colour, as a hue angle 0..=359. | `light.hue`, `light.white` |
 | `volume` | `{"cap":"volume"}` | Speaker volume. | `speaker.volume` |
 | `mute` | `{"cap":"mute"}` | Speaker mute. | `speaker.mute` |
 | `night_mode` | `{"cap":"night_mode"}` | Speaker night mode. | `speaker.night` |
@@ -68,8 +68,9 @@ Every action a person, voice or Swifty can run on a device. **Tier**: 0 read, 1 
 | `light` | `power` | `light.power` (`bulb.power`) | `light_power` | 1 comfort | yes | 3000 ms | `light.on` equals `on`. |
 | `light` | `brightness` | `light.brightness` (`bulb.brightness`) | `light_brightness` | 1 comfort | yes | 3000 ms | The light is on and `bri` equals `percent` (a request under 10 is also met by 10, the lowest many lights go). `percent` 0 is also met by the light being off. |
 | `light` | `color` | `light.hue` (`bulb.hue`) | `light_hue` | 1 comfort | yes | 3000 ms | The light is on, `color` is true and `hue` equals `hue`. |
+| `light` | `color` | `light.white` | `light_white` | 1 comfort | yes | 3000 ms | The light is on and `color` is false. A light reports no colour temperature, so `kelvin` is not compared. |
 | the word `all_bulbs` | none | `lights.power` | `light_power` on every light with `power` | 1 comfort | yes | 3000 ms | each operation by its own rule (ops.md) |
-| the word `all_bulbs` | none | `lights.brightness` | `light_brightness` on every light with `brightness` | 1 comfort | yes | 3000 ms | each operation by its own rule (ops.md) |
+| the word `all_bulbs` | none | `lights.brightness` | `light_brightness` on every light with `brightness`; with `kelvin`, `light_set_white` on one that also has `color` | 1 comfort | yes | 3000 ms | each operation by its own rule (ops.md) |
 | `speaker` | `volume` | `speaker.volume` (`sonos.volume`) | `volume` | 1 comfort | yes | 3000 ms | `speaker.vol` equals `level`. |
 | `speaker` | `mute` | `speaker.mute` (`sonos.mute`) | `mute` | 1 comfort | yes | 3000 ms | `speaker.mute` equals `muted`. |
 | `speaker` | `night_mode` | `speaker.night` (`sonos.night`) | `night_mode` | 1 comfort | yes | 3000 ms | `speaker.night` is present and equals `on`. |
@@ -77,14 +78,14 @@ Every action a person, voice or Swifty can run on a device. **Tier**: 0 read, 1 
 | `speaker` | `transport` | `speaker.pause` (`sonos.pause`) | `pause` | 1 comfort | yes | 3000 ms | `speaker.playing` is false. |
 | `tv` | `inputs` | `tv.input` | `tv_input` | 1 comfort | yes | 3000 ms | The TV is on and `tv.input` equals `input`. |
 | `tv` | `keys` | `tv.key` | `tv_key` | 1 comfort | no | 8000 ms | Never: a key press leaves nothing to read back. The run ends `sent` once the TV accepts it. |
-| the word `evening` or `focus` or `all_off` | none | `scene.apply` | On every light, by what it can do: `light_set`, `light_brightness`, or `light_power` | 1 comfort | yes | 3000 ms | each operation by its own rule (ops.md) |
+| the word `evening` or `focus` or `all_off` | none | `scene.apply` | On every light, by what it can do: `light_set` (`light_set_white` in a white scene), `light_brightness`, or `light_power` | 1 comfort | yes | 3000 ms | each operation by its own rule (ops.md) |
 | `plug` | `power` | `plug.power` | `plug_power` | 1 comfort | yes | 5000 ms | `plug.on` equals `on`. |
 | `aircon` | `power` | `ac.power` | `aircon_power` | 1 comfort | yes | 30000 ms | `aircon.on` equals `on`. |
 | `aircon` | `mode` | `ac.mode` | `aircon_mode` | 1 comfort | yes | 30000 ms | `aircon.mode` is `mode`. |
 | `aircon` | `temperature` | `ac.temperature` | `aircon_temp` | 1 comfort | yes | 30000 ms | `aircon.target` is `celsius`. |
 | `aircon` | `fan` | `ac.fan` | `aircon_fan` | 1 comfort | yes | 30000 ms | `aircon.fan` is `fan`. |
 | a room | none | `room.power` | `light_power` on every light in the room | 1 comfort | yes | 3000 ms | each operation by its own rule (ops.md) |
-| a room | none | `room.brightness` | `light_brightness` on every light in the room | 1 comfort | yes | 3000 ms | each operation by its own rule (ops.md) |
+| a room | none | `room.brightness` | `light_brightness` on every light in the room; with `kelvin`, `light_set_white` on one that has `color` | 1 comfort | yes | 3000 ms | each operation by its own rule (ops.md) |
 | a room | none | `room.scene` | On every light in the room, as `scene.apply`; Movie also the TV and the speaker | 1 comfort | yes | 3000 ms | each operation by its own rule (ops.md) |
 | `printer` | `emergency_stop` | `print.estop` | `print_emergency_stop` | S safe_direction | yes | 8000 ms | `printer.state` is `"stopped"`. |
 | `tv` | `power` | `tv.power` | `tv_power` | 2 consequential | yes | 8000 ms | `tv.on` equals `on`. |
@@ -112,8 +113,9 @@ The catalog checks every value against these before a plugin sees it, so `refusa
 | `light.power` | `on`: `true` or `false` |
 | `light.brightness` | `percent`: whole number, 1 to 100 |
 | `light.hue` | `hue`: whole number, 0 to 359 |
+| `light.white` | `kelvin`: whole number, 2200 to 6500, optional |
 | `lights.power` | `on`: `true` or `false` |
-| `lights.brightness` | `percent`: whole number, 1 to 100 |
+| `lights.brightness` | `percent`: whole number, 1 to 100; `kelvin`: whole number, 2200 to 6500, optional |
 | `speaker.volume` | `level`: whole number, 0 to 100 |
 | `speaker.mute` | `muted`: `true` or `false` |
 | `speaker.night` | `on`: `true` or `false` |
@@ -125,7 +127,7 @@ The catalog checks every value against these before a plugin sees it, so `refusa
 | `ac.temperature` | `celsius`: whole number, 17 to 30 |
 | `ac.fan` | `fan`: one of `auto`, `quiet`, `low`, `medium_low`, `medium`, `medium_high`, `high` |
 | `room.power` | `on`: `true` or `false` |
-| `room.brightness` | `percent`: whole number, 1 to 100 |
+| `room.brightness` | `percent`: whole number, 1 to 100; `kelvin`: whole number, 2200 to 6500, optional |
 | `room.scene` | `scene`: plain text, at most 40 characters |
 | `tv.power` | `on`: `true` or `false` |
 | `pets.feed` | `grams`: whole number, 10 to 50 |

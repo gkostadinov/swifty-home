@@ -7,9 +7,9 @@ use axum::http::StatusCode;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use swifty_plugin_api::{DeviceClass, Op};
+use swifty_plugin_api::{CapKind, DeviceClass, Op, WHITE_KELVIN_MAX, WHITE_KELVIN_MIN};
 
-use crate::catalog::{movie_tv, validate_label, within_reach, Step};
+use crate::catalog::{brightness_op, kelvin, movie_tv, validate_label, within_reach, Step};
 use crate::crypto::random_id;
 use crate::error::ApiError;
 use crate::policy::{may_see, Role};
@@ -31,6 +31,10 @@ pub struct LightSetting {
     pub percent: u8,
     #[serde(default)]
     pub hue: u16,
+    /// White at this colour temperature (2200 to 6500 K) instead of `hue`, for a
+    /// light that shows colour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kelvin: Option<u16>,
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -284,6 +288,9 @@ pub fn save_scene(
         if setting.percent > 100 || setting.hue > 359 {
             return Err(unprocessable("invalid_scene", "percent is 0 to 100 and hue is 0 to 359."));
         }
+        if setting.kelvin.is_some_and(|kelvin| !(WHITE_KELVIN_MIN..=WHITE_KELVIN_MAX).contains(&kelvin)) {
+            return Err(unprocessable("invalid_scene", format!("kelvin is {WHITE_KELVIN_MIN} to {WHITE_KELVIN_MAX}.")));
+        }
     }
     let scene = random_id();
     let inserted = conn.execute(
@@ -332,8 +339,8 @@ pub fn plan(
         }
         "room.brightness" => {
             let percent = params.get("percent").and_then(Value::as_u64).ok_or_else(|| invalid("percent"))? as u8;
-            let at = |target: &String| index.get(target).map_or(percent, |device| within_reach(device, percent));
-            Ok(lights.iter().map(|target| step_for(target, Op::LightBrightness { percent: at(target) })).collect())
+            let white = kelvin(params);
+            Ok(lights.iter().map(|target| step_for(target, brightness_op(index.get(target), percent, white))).collect())
         }
         "room.scene" => {
             let name = params.get("scene").and_then(Value::as_str).ok_or_else(|| invalid("scene"))?;
@@ -360,12 +367,14 @@ pub fn plan(
                     let percent = index
                         .get(&setting.target)
                         .map_or(setting.percent, |device| within_reach(device, setting.percent));
+                    let colour = index.get(&setting.target).is_some_and(|device| device.has(CapKind::Color));
                     step_for(
                         &setting.target,
-                        if percent == 0 {
-                            Op::LightPower { on: false }
-                        } else {
-                            Op::LightSet { percent, hue: setting.hue }
+                        match setting.kelvin {
+                            _ if percent == 0 => Op::LightPower { on: false },
+                            Some(kelvin) if colour => Op::LightSetWhite { percent, kelvin },
+                            Some(_) => Op::LightBrightness { percent },
+                            None => Op::LightSet { percent, hue: setting.hue },
                         },
                     )
                 })

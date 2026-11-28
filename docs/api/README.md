@@ -61,7 +61,7 @@ a script, a dashboard. The web app the hub serves uses the same API and nothing 
 {
   "product": "Swifty Home",
   "version": "0.1.0",
-  "api": { "major": 1, "minor": 2 },
+  "api": { "major": 1, "minor": 3 },
   "plugin_api": 1,
   "live": true,
   "needs_owner": false,
@@ -217,6 +217,28 @@ a scene, all lights) run by family leaves out a device that is not shared with
 `control`. Only the owner may change it: `403 owner_only` for family, and a display
 cannot reach the route at all. The site file carries it as `sharing` under
 `[[device]]`.
+
+## White lights
+
+A light that shows colour goes back to white with `light.white`, on the same targets
+as `light.hue`:
+
+```json
+{ "action": "light.white", "target": "bulb1", "params": { "kelvin": 2700 } }
+```
+
+`kelvin` is 2200 to 6500 (2700 warm, 4000 neutral, 6500 cool) and may be left out for
+neutral white. The light then reads back with `"color": false`; a light reports no
+colour temperature, so its `hue` only tints the app. `lights.brightness` (target
+`all_bulbs`) and `room.brightness` (a room id) take the same optional `kelvin`: with it,
+each light that shows colour goes white at that brightness, and the others only change
+brightness. There is no white for a room or every light without a brightness.
+
+A house scene with a `kelvin` is a white scene (`PUT /scenes/{id}` with `"kelvin": 2700`;
+`null` makes it a colour scene again, and leaving it out keeps it): every light goes back
+to white at its level, so applying it undoes any colour. A light's own level in a scene,
+and a light's setting in a room scene, can carry a `kelvin` of its own. On a new hub
+Evening, Focus and Movie are white scenes.
 
 ## Running an action: three flows
 

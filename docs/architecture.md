@@ -103,7 +103,7 @@ router) always start pending and need approval.
 | Class | Capability | Action | Tier |
 | --- | --- | --- | --- |
 | any | | `state.read` | 0 |
-| light | Power, Brightness, Color | `light.power`, `light.brightness`, `light.hue`; `lights.*`, `room.*`, `scene.apply` | 1 |
+| light | Power, Brightness, Color | `light.power`, `light.brightness`, `light.hue`, `light.white`; `lights.*`, `room.*`, `scene.apply` | 1 |
 | speaker | Volume, Mute, NightMode, Transport | `speaker.volume`, `.mute`, `.night`, `.play`, `.pause` | 1 |
 | tv | Inputs, Keys / Power | `tv.input`, `tv.key` / `tv.power`, `scene.movie` | 1 / 2 |
 | plug | Power | `plug.power` | 1 |

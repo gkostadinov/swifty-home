@@ -3,7 +3,7 @@ import {VMS,ROOM_NAMES,escRe,roomByName,S,person,isOwner,D,T,TGT,devName} from '
 import {problems,status} from '../core/status.js';
 import {bulbById,bulbName,roomBulbs,lightsSummary,AC_MODES_SHOWN} from '../pages/home.js';
 import {toast} from '../ui/toast.js';
-import {HUES,ACT} from '../core/catalog.js';
+import {HUES,ACT,whiteSaid} from '../core/catalog.js';
 import {runScene} from '../ui/scenes.js';
 import {dispatch,doNow} from '../core/guards.js';
 import {SHEET,openSheet,closeSheet} from '../ui/sheets.js';
@@ -115,18 +115,19 @@ function parse(raw){
     /* "set bulb 3 to 100": the light's number is taken out before the level is read */
     const one=text.match(/\b(?:bulb|light|lamp)\s*(\d+)\b/);const n=one?+one[1]:null;const rest=one?text.replace(one[0],' '):text;
     const pct=rest.match(/\b(?:to|at)\s*(\d{1,3})\s*(%|percent)?\b/)||rest.match(/\b(\d{1,3})\s*(%|percent)?\b/);let v=pct?+pct[1]:null;
-    const colour=HUES.find(([c])=>new RegExp('\\b'+c+'\\b').test(text));const off=/\boff\b/.test(text),on=/\bon\b/.test(text)&&!off;
+    const white=whiteSaid(text);const colour=white?null:HUES.find(([c])=>new RegExp('\\b'+c+'\\b').test(text));const off=/\boff\b/.test(text),on=/\bon\b/.test(text)&&!off;
     /* a room named in the sentence limits the change to that room, and nothing else */
     if(roomSaid){const saved=((roomByName(roomSaid)||{}).scenes||[]).map(s=>s&&s.name||String(s)).find(n=>n&&!/^(on|off|bright)$/i.test(n)&&new RegExp('\\b'+escRe(said(n))+'\\b').test(text));
       if(saved||/\brelax(?:ed|ing)?\b/.test(text)){const name=saved||'Relax';const a=name==='Relax'&&!saved?ACT.roomLevel(roomSaid,35):ACT.roomScene(roomSaid,name);a.label=roomSaid+' scene '+name;return {kind:'action',a}}
       const bs=roomBulbs(roomSaid);if(!bs.length)return {kind:'none',why:'There are no lights in the '+roomSaid+' yet.'};const RL=lightsSummary(bs);
+      if(white)return {kind:'multi',list:bs.filter(b=>b.on).map(b=>ACT.bulbWhite(b.id,white[1],white[0])),label:roomSaid+' lights to '+white[0]};
       if(colour)return {kind:'multi',list:bs.filter(b=>b.on).map(b=>ACT.bulbHue(b.id,colour[1],colour[0])),label:roomSaid+' lights to '+colour[0]};
       if(off)return {kind:'action',a:ACT.roomLevel(roomSaid,0)};if(v!=null)return {kind:'action',a:ACT.roomLevel(roomSaid,clamp(v,1,100))};if(/\bdim\b/.test(text))return {kind:'action',a:ACT.roomLevel(roomSaid,Math.max(5,(RL.avg||50)-20))};if(/\bbright/.test(text))return {kind:'action',a:ACT.roomLevel(roomSaid,Math.min(100,(RL.avg||40)+20))};if(on)return {kind:'action',a:ACT.roomLevel(roomSaid,RL.avg||60)};return {kind:'query',answer:roomSaid+': '+RL.state.toLowerCase()+(RL.n?' at '+RL.avg+'%.':'.')}}
     if(n&&!bulbById(n))return {kind:'none',why:'There is no light with that number. Say a room instead, like “dim the bedroom lights”.'};
     const named=D.bulbs.find(b=>text.includes(said(bulbName(b))));const id=n||(named?named.id:null);
     const L=lightsSummary();
     if(!id){if(off)return {kind:'action',a:ACT.lightsLevel(0)};if(v!=null)return {kind:'action',a:ACT.lightsLevel(clamp(v,1,100))};if(/\bdim\b/.test(text))return {kind:'action',a:ACT.lightsLevel(Math.max(5,(L.avg||50)-20))};if(/\bbright/.test(text))return {kind:'action',a:ACT.lightsLevel(Math.min(100,(L.avg||40)+20))};if(on)return {kind:'action',a:ACT.lightsLevel(L.avg||60)};return {kind:'query',answer:L.state+(L.n?' at '+L.avg+'%.':'.')}}
-    const b=bulbById(id);if(colour)return {kind:'action',a:ACT.bulbHue(id,colour[1],colour[0])};if(off)return {kind:'action',a:ACT.bulbOn(id,false)};if(v!=null)return {kind:'action',a:ACT.bulbBri(id,clamp(v,1,100))};if(/\bdim\b/.test(text))return {kind:'action',a:ACT.bulbBri(id,Math.max(5,b.bri-20))};if(/\bbright/.test(text))return {kind:'action',a:ACT.bulbBri(id,Math.min(100,b.bri+20))};if(on)return {kind:'action',a:ACT.bulbOn(id,true)};return {kind:'query',answer:bulbName(b)+' is '+(b.on?'on at '+b.bri+'%.':'off.')}}
+    const b=bulbById(id);if(white)return {kind:'action',a:ACT.bulbWhite(id,white[1],white[0])};if(colour)return {kind:'action',a:ACT.bulbHue(id,colour[1],colour[0])};if(off)return {kind:'action',a:ACT.bulbOn(id,false)};if(v!=null)return {kind:'action',a:ACT.bulbBri(id,clamp(v,1,100))};if(/\bdim\b/.test(text))return {kind:'action',a:ACT.bulbBri(id,Math.max(5,b.bri-20))};if(/\bbright/.test(text))return {kind:'action',a:ACT.bulbBri(id,Math.min(100,b.bri+20))};if(on)return {kind:'action',a:ACT.bulbOn(id,true)};return {kind:'query',answer:bulbName(b)+' is '+(b.on?'on at '+b.bri+'%.':'off.')}}
   return {kind:'none'};
 }
 /* what search knows: commands, and every place with the words people use for it */

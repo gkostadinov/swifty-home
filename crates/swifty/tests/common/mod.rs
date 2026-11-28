@@ -226,6 +226,7 @@ pub fn seed_scenes_and_notes(path: &Path) {
                         target: level.target.clone(),
                         percent: level.percent,
                         hue: level.hue,
+                        kelvin: None,
                     })
                     .collect();
                 let stored = scenes::Scene {
@@ -234,6 +235,7 @@ pub fn seed_scenes_and_notes(path: &Path) {
                     position: i64::from(scene.position),
                     percent: scene.percent,
                     hue: scene.hue,
+                    kelvin: None,
                     overrides,
                     extras: scene.extras.clone(),
                 };

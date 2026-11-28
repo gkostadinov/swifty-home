@@ -18,6 +18,8 @@ pub const BRIDGE_ID: &str = "hue";
 pub const DEVICE_TYPE: &str = "swifty_home#hub";
 pub(crate) const NO_COLOUR: &str = "This Hue light cannot show colour.";
 const FULL_SATURATION: u64 = 254;
+/// The warmest and coolest white a Hue light takes, in mired (2000 K and 6500 K).
+const MIRED: (u64, u64) = (153, 500);
 /// The most lights one listing offers.
 pub(crate) const MAX_LIGHTS: usize = 128;
 /// The longest key a bridge is believed to hand out.
@@ -56,6 +58,11 @@ fn hue_to_wire(hue: u16) -> u64 {
     (u64::from(hue % 360) * 65_535 + 180) / 360
 }
 
+/// A colour temperature in kelvin as the bridge takes it: mired, within what a light takes.
+fn kelvin_to_mired(kelvin: u16) -> u64 {
+    (1_000_000 / u64::from(kelvin.max(1))).clamp(MIRED.0, MIRED.1)
+}
+
 fn wire_to_hue(value: u64) -> u16 {
     (((value.min(65_535) * 360 + 32_767) / 65_535) % 360) as u16
 }
@@ -70,8 +77,28 @@ pub(crate) fn wire_state(op: &Op) -> Option<Value> {
         Op::LightSet { percent, hue } => {
             json!({ "on": true, "bri": percent_to_bri(*percent), "hue": hue_to_wire(*hue), "sat": FULL_SATURATION })
         }
+        Op::LightWhite { kelvin } => json!({ "on": true, "ct": kelvin_to_mired(*kelvin) }),
+        Op::LightSetWhite { percent: 0, .. } => json!({ "on": false }),
+        Op::LightSetWhite { percent, kelvin } => {
+            json!({ "on": true, "bri": percent_to_bri(*percent), "ct": kelvin_to_mired(*kelvin) })
+        }
         _ => return None,
     })
+}
+
+/// White as this light can show it: its own white mode (`ct`); no saturation for a
+/// light with colour and no white mode; and for a light that is always white, only
+/// its power and brightness.
+pub(crate) fn fit_white(mut body: Value, light: &Value) -> Value {
+    if light.pointer("/state/ct").is_some() {
+        return body;
+    }
+    if let Some(fields) = body.as_object_mut() {
+        if fields.remove("ct").is_some() && has_colour(light) {
+            fields.insert("sat".to_string(), json!(0));
+        }
+    }
+    body
 }
 
 pub(crate) fn unreadable() -> DeviceError {
@@ -143,10 +170,12 @@ pub(crate) fn bulb_state(light: &Value) -> Result<State, DeviceError> {
     let on = state.get("on").and_then(Value::as_bool).ok_or_else(unreadable)?;
     // A plug has no brightness of its own.
     let bri = state.get("bri").and_then(Value::as_u64).map_or(if on { 100 } else { 0 }, bri_to_percent);
+    // White mode, or a colour with no saturation, is white.
     let colour = state
         .get("hue")
         .and_then(Value::as_u64)
         .filter(|_| state.get("colormode").and_then(Value::as_str) != Some("ct"))
+        .filter(|_| state.get("sat").and_then(Value::as_u64) != Some(0))
         .map(wire_to_hue);
     let kelvin = state.get("ct").and_then(Value::as_u64).filter(|mired| *mired > 0).map(|mired| 1_000_000 / mired);
     Ok(State::Light { on, bri, hue: colour.unwrap_or_else(|| white_hue(kelvin)), color: colour.is_some() })
@@ -231,6 +260,20 @@ mod tests {
     fn a_brightness_of_zero_is_off() {
         assert_eq!(wire_state(&Op::LightBrightness { percent: 0 }), Some(json!({ "on": false })));
         assert_eq!(wire_state(&Op::LightSet { percent: 0, hue: 10 }), Some(json!({ "on": false })));
+        assert_eq!(wire_state(&Op::LightWhite { kelvin: 4000 }), Some(json!({ "on": true, "ct": 250 })));
+        assert_eq!(wire_state(&Op::LightWhite { kelvin: 9000 }), Some(json!({ "on": true, "ct": 153 })));
+        assert_eq!(
+            wire_state(&Op::LightSetWhite { percent: 100, kelvin: 2200 }),
+            Some(json!({ "on": true, "bri": 254, "ct": 454 }))
+        );
+        assert_eq!(wire_state(&Op::LightSetWhite { percent: 0, kelvin: 2200 }), Some(json!({ "on": false })));
+        let white = json!({ "on": true, "ct": 250 });
+        let ambiance = json!({ "state": { "on": true, "ct": 300 } });
+        let colour_only = json!({ "state": { "on": true, "hue": 1, "sat": 200 } });
+        let dimmable = json!({ "state": { "on": true, "bri": 100 } });
+        assert_eq!(fit_white(white.clone(), &ambiance), white);
+        assert_eq!(fit_white(white.clone(), &colour_only), json!({ "on": true, "sat": 0 }));
+        assert_eq!(fit_white(white, &dimmable), json!({ "on": true }));
         assert_eq!(wire_state(&Op::Play), None);
     }
 
@@ -247,6 +290,10 @@ mod tests {
     fn white_mode_is_not_colour() {
         let white = bulb_state(&json!({ "state": { "on": true, "bri": 254, "hue": 8000, "ct": 366, "colormode": "ct", "reachable": true } })).unwrap();
         assert!(matches!(white, State::Light { color: false, hue: 34, .. }), "{white:?}");
+        let unsaturated =
+            bulb_state(&json!({ "state": { "on": true, "bri": 254, "hue": 8000, "sat": 0, "colormode": "hs", "reachable": true } }))
+                .unwrap();
+        assert!(matches!(unsaturated, State::Light { color: false, .. }), "{unsaturated:?}");
         let colour = bulb_state(
             &json!({ "state": { "on": true, "bri": 254, "hue": 21845, "colormode": "hs", "reachable": true } }),
         )

@@ -63,6 +63,7 @@ dl.facts dd{margin:0}
 .swatches button{width:52px;height:52px;border-radius:50%;display:grid;place-items:center;transition:transform .45s var(--spring)}
 .swatches button::after{content:"";width:30px;height:30px;border-radius:50%;background:hsl(var(--h) 70% 62%);opacity:.9;transition:transform .45s var(--spring),box-shadow .3s}
 .swatches button:active::after{transform:scale(.9)}
+.swatches button.white::after{background:hsl(var(--h) 45% 90%)}
 .swatches button[aria-pressed="true"]::after{box-shadow:0 0 0 3px var(--sheet-solid),0 0 0 5px var(--text);opacity:1}
 .confirm{background:var(--field);border-radius:22px;padding:20px;display:flex;flex-direction:column;gap:16px}
 .confirm .sent{font-size:20px}

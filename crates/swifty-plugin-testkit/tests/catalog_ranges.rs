@@ -132,6 +132,7 @@ fn the_corpus_has_the_catalogs_ranges() {
     for (param, ours) in [
         ("percent", corpus::PERCENT),
         ("hue", corpus::HUE),
+        ("kelvin", corpus::KELVIN),
         ("level", corpus::VOLUME),
         ("celsius", corpus::CELSIUS),
         ("grams", corpus::GRAMS),

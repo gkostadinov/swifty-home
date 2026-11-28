@@ -48,7 +48,7 @@ What a device reports. The JSON is what API v1 returns under `state`.
 }
 ```
 
-Confirms: `light_power`, `light_brightness`, `light_hue`, `light_set`
+Confirms: `light_power`, `light_brightness`, `light_hue`, `light_set`, `light_white`, `light_set_white`
 
 ## bridge
 

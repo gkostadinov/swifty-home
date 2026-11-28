@@ -55,7 +55,7 @@ pub use error::{ConfigProblem, DeviceError, PluginError};
 pub use examples::Examples;
 pub use machine::{ConsoleGrant, ExtraHost, HistoryRange, SeenMachine};
 pub use manifest::{ConfigField, CustomAction, FieldKind, Manifest, NetUse, Reach, SecretSlot, API_VERSION};
-pub use op::{Op, Scalar};
+pub use op::{Op, Scalar, NEUTRAL_WHITE_KELVIN, WHITE_KELVIN_MAX, WHITE_KELVIN_MIN};
 pub use plugin::{
     AgentPairing, CommandAck, Directory, Driver, Health, HealthStatus, InstanceView, LiveContext, MachineHost, Plugin,
     Readiness,

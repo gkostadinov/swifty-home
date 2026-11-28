@@ -5,7 +5,7 @@
 use swifty_net::{IpAddr, SocketAddr};
 
 use serde_json::{json, Value};
-use swifty_plugin_api::{DeviceError, Op, State, MIN_LIGHT_DIMMING};
+use swifty_plugin_api::{DeviceError, Op, State, MIN_LIGHT_DIMMING, WHITE_KELVIN_MAX, WHITE_KELVIN_MIN};
 
 /// The port every WiZ bulb listens on.
 pub const DEFAULT_PORT: u16 = 38899;
@@ -123,6 +123,11 @@ pub(crate) fn unreadable() -> DeviceError {
     DeviceError::Rejected("the bulb sent an unreadable reply".to_string())
 }
 
+/// A colour temperature as a bulb takes it: whole kelvin, within what the hub asks for.
+fn wire_temp(kelvin: u16) -> u16 {
+    kelvin.clamp(WHITE_KELVIN_MIN, WHITE_KELVIN_MAX)
+}
+
 fn set_pilot_params(op: &Op) -> Option<Value> {
     let colour = |hue: u16| hue_to_rgb(hue);
     Some(match op {
@@ -137,6 +142,12 @@ fn set_pilot_params(op: &Op) -> Option<Value> {
         Op::LightSet { percent, hue } => {
             let (r, g, b) = colour(*hue);
             json!({ "state": true, "dimming": wire_dimming(*percent), "r": r, "g": g, "b": b })
+        }
+        // A bulb's white mode, which every WiZ bulb has. It then reports `temp` and no colour.
+        Op::LightWhite { kelvin } => json!({ "state": true, "temp": wire_temp(*kelvin) }),
+        Op::LightSetWhite { percent: 0, .. } => json!({ "state": false }),
+        Op::LightSetWhite { percent, kelvin } => {
+            json!({ "state": true, "dimming": wire_dimming(*percent), "temp": wire_temp(*kelvin) })
         }
         _ => return None,
     })
@@ -244,6 +255,13 @@ mod tests {
 
     #[test]
     fn white_and_scene_modes_are_not_colour() {
+        assert_eq!(set_pilot_params(&Op::LightWhite { kelvin: 2700 }), Some(json!({ "state": true, "temp": 2700 })));
+        assert_eq!(
+            set_pilot_params(&Op::LightSetWhite { percent: 5, kelvin: 9000 }),
+            Some(json!({ "state": true, "dimming": wire_dimming(5), "temp": 6500 })),
+            "the coolest a bulb is asked for"
+        );
+        assert_eq!(set_pilot_params(&Op::LightSetWhite { percent: 0, kelvin: 4000 }), Some(json!({ "state": false })));
         let white = pilot_state(&json!({ "state": true, "dimming": 50, "temp": 2700 })).unwrap();
         assert_eq!(white, State::Light { on: true, bri: 50, hue: 34, color: false });
         let scene =

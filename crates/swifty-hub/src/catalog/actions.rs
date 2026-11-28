@@ -52,6 +52,12 @@ const P_PERCENT: ParamDef = ParamDef {
     required: true,
     help: "Brightness in percent.",
 };
+const P_KELVIN: ParamDef = ParamDef {
+    name: "kelvin",
+    kind: ParamKind::Int { min: 2200, max: 6500 },
+    required: false,
+    help: "White's colour temperature in kelvin: 2700 warm, 4000 neutral, 6500 cool.",
+};
 
 pub static CATALOG: &[ActionDef] = &[
     // Tier 0
@@ -123,6 +129,21 @@ pub static CATALOG: &[ActionDef] = &[
         expect: None,
     },
     ActionDef {
+        id: "light.white",
+        aliases: &[],
+        label: "Set a light to white",
+        tier: Tier::Comfort,
+        targets: Targets::Capable(DeviceClass::Light, CapKind::Color),
+        params: &[P_KELVIN],
+        description: "Puts one light back to white, with no colour, and turns it on if it was off. \
+                      Without kelvin it is neutral white (4000 K).",
+        consequences: &[],
+        idempotent: true,
+        confirm_timeout_ms: 3_000,
+        executor: Executor::Device,
+        expect: None,
+    },
+    ActionDef {
         id: "lights.power",
         aliases: &[],
         label: "Switch every light",
@@ -142,8 +163,9 @@ pub static CATALOG: &[ActionDef] = &[
         label: "Set every light's brightness",
         tier: Tier::Comfort,
         targets: Targets::Fixed(&["all_bulbs"]),
-        params: &[P_PERCENT],
-        description: "Sets every light in the house to one brightness.",
+        params: &[P_PERCENT, P_KELVIN],
+        description: "Sets every light in the house to one brightness. With kelvin, a light that \
+                      shows colour goes back to white at that colour temperature too.",
         consequences: &[],
         idempotent: true,
         confirm_timeout_ms: 3_000,
@@ -389,8 +411,10 @@ pub static CATALOG: &[ActionDef] = &[
         label: "Set a room's brightness",
         tier: Tier::Comfort,
         targets: Targets::Room,
-        params: &[P_PERCENT],
-        description: "Sets the lights in this room to one brightness. Nothing outside the room changes.",
+        params: &[P_PERCENT, P_KELVIN],
+        description: "Sets the lights in this room to one brightness. With kelvin, a light that shows \
+                      colour goes back to white at that colour temperature too. Nothing outside the \
+                      room changes.",
         consequences: &[],
         idempotent: true,
         confirm_timeout_ms: 3_000,
