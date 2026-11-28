@@ -1,8 +1,9 @@
 //! The dry-run guarantee, for the registry the real server starts with: every
 //! first-party plugin, each instance pointed at a mock device that counts each
 //! connection and datagram (the router stands in as a mock instance, Petkit waits
-//! for its sign-in). The whole catalog then runs through its real flows. In dry-run
-//! nothing may arrive. The same run with `live = true` proves the counters work.
+//! for its sign-in). The whole catalog, the plugins' own actions included, then runs
+//! through its real flows. In dry-run nothing may arrive. The same run with
+//! `live = true` proves the counters work.
 
 mod common;
 
@@ -15,7 +16,7 @@ use common::*;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 use swifty_hub::app::{App, StartupError};
-use swifty_hub::catalog::{self, ActionDef, Executor, Targets, ACK_PARAM, CATALOG};
+use swifty_hub::catalog::{self, ActionDef, Executor, Targets, ACK_PARAM};
 use swifty_hub::clock::ManualClock;
 use swifty_hub::config::Config;
 use swifty_hub::policy::{self, Flow};
@@ -87,11 +88,12 @@ struct Outcome {
     refused: BTreeSet<(String, String)>,
 }
 
-/// Every action on every allowed target that goes to a device or reads one.
+/// Every action on every allowed target that goes to a device or reads one: the
+/// standard table and the custom actions the plugins declared.
 async fn drive_the_catalog(harness: &Harness, auth: &mut SoftPasskey, cookie: &str) -> Outcome {
     let mut outcome = Outcome { ran: Vec::new(), refused: BTreeSet::new() };
     let index = harness.app.registry.index();
-    for def in CATALOG.iter().filter(|d| matches!(d.executor, Executor::Device | Executor::Read)) {
+    for def in catalog::all().into_iter().filter(|d| matches!(d.executor, Executor::Device | Executor::Read)) {
         assert!(!matches!(def.targets, Targets::Credential | Targets::NewCredential | Targets::User), "{}", def.id);
         for target in def.admitted(&index) {
             let target = target.as_str();
@@ -141,6 +143,8 @@ async fn in_dry_run_the_entire_catalog_reaches_no_device() {
     for (action, target, phase) in &outcome.ran {
         assert_eq!(phase, "simulated", "{action} on {target}");
     }
+    let custom = |(action, target, _): &(String, String, String)| action == "pve-mode.switch" && target == "pve-mode";
+    assert!(outcome.ran.iter().any(custom), "a plugin's own action is driven too");
     assert_eq!(outcome.refused, expected_refusals());
     assert!(harness.audit_has("simulated"));
     assert!(!harness.audit_has("confirmed"), "dry-run must never claim a device confirmed");
@@ -244,6 +248,7 @@ async fn the_same_run_with_live_true_does_reach_every_device() {
         ("camera", rig.camera.traffic()),
         ("collector", rig.collector.traffic()),
         ("toshiba", rig.toshiba.traffic()),
+        ("pve-mode", rig.pve_mode.traffic()),
     ] {
         assert!(traffic > 0, "the counter for {name} saw nothing, so a zero proves nothing");
     }

@@ -164,6 +164,8 @@ pub struct Rig {
     pub toshiba: MockToshiba,
     /// Where the Petkit instance would sign in. It never should: it has no login.
     pub petkit: MockHttp,
+    /// The mode adapter of the Proxmox host. It starts in Default mode.
+    pub pve_mode: MockPveMode,
     pub dir: TempDir,
 }
 
@@ -218,6 +220,7 @@ impl Rig {
             plugs: vec![MockTuya::start(PLUG_IDS[0]).await, MockTuya::start(PLUG_IDS[1]).await],
             toshiba: MockToshiba::start().await,
             petkit: MockHttp::start(|_| (404, String::new())).await,
+            pve_mode: MockPveMode::start().await,
             dir: tempfile::tempdir().unwrap(),
         }
     }
@@ -276,6 +279,9 @@ impl Rig {
         site.secret("camera", "login", CAMERA_LOGIN);
         site.add("glimdock", "glimdock", json!({ "url": self.collector.url, "snapshot_path": SNAPSHOT_PATH }));
         site.secret("glimdock", "token", COLLECTOR_TOKEN);
+        // The instance id setup gives it: an id has no hyphen.
+        site.add("pvemode", "pve-mode", json!({ "url": self.pve_mode.http.url }));
+        site.secret("pvemode", "token", PVE_MODE_TOKEN);
         site.add(
             "router",
             "mock",
@@ -314,5 +320,6 @@ impl Rig {
             + self.plugs.iter().map(MockTuya::traffic).sum::<usize>()
             + self.toshiba.traffic()
             + self.petkit.traffic()
+            + self.pve_mode.traffic()
     }
 }
