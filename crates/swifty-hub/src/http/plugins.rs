@@ -138,6 +138,8 @@ pub struct InstanceSummary {
     pub devices: Vec<InstanceDevice>,
     /// The id of the setup of this instance that is open, if one is.
     pub setup_open: Option<String>,
+    /// The actions its plugin added, and how each is confirmed on its devices.
+    pub actions: Vec<catalog::InstanceAction>,
 }
 
 /// A device of an instance.
@@ -172,6 +174,8 @@ fn instance_summary(app: &App, spec: &InstanceSpec, stored: &[StoredDevice]) -> 
             pending: device.pending,
         })
         .collect();
+    let taps = app.store.with(crate::sharing::taps_by_instance).unwrap_or_default();
+    let actions = catalog::instance_actions(&spec.plugin, taps.get(&spec.id).map_or(&[][..], Vec::as_slice));
     InstanceSummary {
         id: spec.id.clone(),
         plugin: spec.plugin.clone(),
@@ -185,6 +189,7 @@ fn instance_summary(app: &App, spec: &InstanceSpec, stored: &[StoredDevice]) -> 
         secrets,
         devices,
         setup_open: app.setup.open_for(app, &spec.id),
+        actions,
     }
 }
 

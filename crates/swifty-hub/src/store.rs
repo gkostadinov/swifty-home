@@ -20,7 +20,7 @@ use swifty_plugin_api::{Capability, DeviceClass, DeviceDecl, MIN_LIGHT_DIMMING};
 use crate::clock::{Clock, SystemClock};
 
 /// The version [`Store::open`] brings every database to.
-pub const SCHEMA_VERSION: i64 = 9;
+pub const SCHEMA_VERSION: i64 = 10;
 /// The audit log has had its present shape since version 2, so a database from
 /// then on can be inspected, including one that has not been upgraded yet.
 const OLDEST_INSPECTABLE: i64 = 2;
@@ -658,6 +658,38 @@ CREATE TABLE person_sharing (
 );
 "#;
 
+/// A plugin's own actions with a tap, and sharing them in full. Version 10 adds
+/// `action_taps` (the owner lets one of a plugin's own actions run with a tap to
+/// confirm instead of the passkey, on one integration's devices) and lets a person's
+/// own level be `full` (control, and the integration's own actions that need no
+/// passkey). SQLite cannot change a CHECK, so `person_sharing` is copied into a new
+/// table with every row. See `catalog/custom.rs` and `sharing.rs`.
+const MIGRATE_V10: &str = r#"
+-- One of a plugin's own actions the owner lets run with a tap to confirm instead of
+-- the passkey, on the devices of one integration. Only for an action whose plugin
+-- asked for the passkey and that the hub's floors let run with a tap.
+CREATE TABLE action_taps (
+    instance TEXT NOT NULL,
+    action   TEXT NOT NULL,
+    set_at   INTEGER NOT NULL,
+    set_by   TEXT NOT NULL,
+    PRIMARY KEY (instance, action)
+);
+
+CREATE TABLE person_sharing_v10 (
+    target  TEXT NOT NULL,
+    user_id TEXT NOT NULL REFERENCES users(id),
+    level   TEXT NOT NULL CHECK (level IN ('hidden', 'see', 'control', 'full')),
+    set_at  INTEGER NOT NULL,
+    set_by  TEXT NOT NULL,
+    PRIMARY KEY (target, user_id)
+);
+INSERT INTO person_sharing_v10 (target, user_id, level, set_at, set_by)
+    SELECT target, user_id, level, set_at, set_by FROM person_sharing;
+DROP TABLE person_sharing;
+ALTER TABLE person_sharing_v10 RENAME TO person_sharing;
+"#;
+
 /// Runs every migration after `from` up to `to`, in the transaction given.
 fn upgrade(tx: &Connection, from: i64, to: i64) -> rusqlite::Result<()> {
     if from >= to {
@@ -693,6 +725,9 @@ fn upgrade(tx: &Connection, from: i64, to: i64) -> rusqlite::Result<()> {
     }
     if from < 9 && to >= 9 {
         tx.execute_batch(MIGRATE_V9)?;
+    }
+    if from < 10 && to >= 10 {
+        tx.execute_batch(MIGRATE_V10)?;
     }
     tx.execute_batch(&format!("PRAGMA user_version = {to};"))
 }
@@ -999,6 +1034,7 @@ mod tests {
     /// And version 7.
     const ADDED_BY_V7: [&str; 1] = ["device_sharing"];
     const ADDED_BY_V9: [&str; 1] = ["person_sharing"];
+    const ADDED_BY_V10: [&str; 1] = ["action_taps"];
 
     fn audit_key(dir: &Path) -> AuditKey {
         let path = dir.join("audit.key");
@@ -1244,6 +1280,7 @@ INSERT INTO swifty_misses (at, user_id, phrase, outcome) VALUES (9, 'u-owner', '
                             && !ADDED_BY_V6.contains(&name.as_str())
                             && !ADDED_BY_V7.contains(&name.as_str())
                             && !ADDED_BY_V9.contains(&name.as_str())
+                            && !ADDED_BY_V10.contains(&name.as_str())
                     })
                     .collect();
                 assert_eq!(now, kept, "only the device store's tables were added and removed");
@@ -1258,6 +1295,9 @@ INSERT INTO swifty_misses (at, user_id, phrase, outcome) VALUES (9, 'u-owner', '
                 }
                 for table in ADDED_BY_V9 {
                     assert!(tables.contains_key(table), "{table} comes with version 9");
+                }
+                for table in ADDED_BY_V10 {
+                    assert!(tables.contains_key(table), "{table} comes with version 10");
                 }
 
                 // A phrase learned under an old id now reads the new one, and nothing
@@ -1652,7 +1692,9 @@ INSERT INTO swifty_misses (at, user_id, phrase, outcome) VALUES (9, 'u-owner', '
         };
         assert!(!before.iter().any(|name| name == "person_sharing"));
 
-        let store = Store::open(&path).unwrap();
+        // Only as far as version 9: version 10 rebuilds the table.
+        create_version(&path, 9).unwrap();
+        let store = Store { conn: Mutex::new(Connection::open(&path).unwrap()) };
         store
             .with(|conn| -> rusqlite::Result<()> {
                 assert_eq!(user_version(conn)?, 9);
@@ -1670,6 +1712,55 @@ INSERT INTO swifty_misses (at, user_id, phrase, outcome) VALUES (9, 'u-owner', '
                     [],
                 );
                 assert!(odd.is_err(), "only the three levels are stored");
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn version_ten_adds_the_taps_and_keeps_every_persons_level() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v9.db");
+        create_version(&path, 9).unwrap();
+        let before = {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "INSERT INTO users (id, handle, name, role, created_at) VALUES ('kid', 'k', 'Kid', 'family', 1);
+                 INSERT INTO person_sharing (target, user_id, level, set_at, set_by) VALUES ('plug', 'kid', 'see', 2, 'owner');",
+            )
+            .unwrap();
+            table_names(&conn).unwrap()
+        };
+        let store = Store::open(&path).unwrap();
+        store
+            .with(|conn| -> rusqlite::Result<()> {
+                assert_eq!(user_version(conn)?, 10);
+                let after = table_names(conn)?;
+                let added: Vec<&String> = after.iter().filter(|name| !before.contains(name)).collect();
+                assert_eq!(added, ADDED_BY_V10, "nothing else is added");
+                assert!(before.iter().all(|name| after.contains(name)), "and nothing is dropped");
+                let kept: (String, String, i64) = conn.query_row(
+                    "SELECT level, set_by, set_at FROM person_sharing WHERE target = 'plug' AND user_id = 'kid'",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )?;
+                assert_eq!(kept, ("see".to_string(), "owner".to_string(), 2), "every row is copied");
+                conn.execute(
+                    "INSERT INTO person_sharing (target, user_id, level, set_at, set_by) VALUES ('mode', 'kid', 'full', 3, 'o')",
+                    [],
+                )?;
+                let odd = conn.execute(
+                    "INSERT INTO person_sharing (target, user_id, level, set_at, set_by) VALUES ('tv', 'kid', 'all', 0, 'x')",
+                    [],
+                );
+                assert!(odd.is_err(), "only the four levels are stored");
+                let everyone = conn.execute(
+                    "INSERT INTO device_sharing (target, level, set_at, set_by) VALUES ('mode', 'full', 0, 'x')",
+                    [],
+                );
+                assert!(everyone.is_err(), "full is given person by person only");
+                let taps: i64 = conn.query_row("SELECT COUNT(*) FROM action_taps", [], |row| row.get(0))?;
+                assert_eq!(taps, 0, "every plugin action keeps its tier");
                 Ok(())
             })
             .unwrap();

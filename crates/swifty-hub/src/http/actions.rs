@@ -222,7 +222,14 @@ async fn catalog_list(State(app): State<App>, Authed(session): Authed) -> Result
             // Listed when there is something this person may do with it now, or would
             // be once there is a target for it.
             let visible = !targets.is_empty() || policy::may_run(&index, who, def.id, "-");
-            visible.then(|| CatalogEntry::new(def, &targets))
+            // As it runs on its targets: a plugin's own action the owner lets run with
+            // a tap there is listed with its tier 2 flow, when it is so on every one.
+            let on = |target: &String| catalog::find_on(&index, def.id, target).map(|found| found.tier);
+            let shown = match targets.first().and_then(|first| catalog::find_on(&index, def.id, first)) {
+                Some(found) if targets.iter().all(|target| on(target) == Some(found.tier)) => found,
+                _ => def,
+            };
+            visible.then(|| CatalogEntry::new(shown, &targets))
         })
         .collect();
     Ok(Json(Catalog { actions }))

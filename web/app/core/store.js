@@ -139,6 +139,8 @@ async function loadNotes(t){if(!t||!isOwner())return [];try{const r=await api('G
 async function saveNotes(t,lines){const r=await api('PUT','/devices/'+enc(t)+'/notes',{notes:lines});NOTES[t]=Array.isArray(r.notes)?r.notes.map(String):lines;return NOTES[t]}
 /* how far the owner shares a device with family members and wall displays: hidden, see or control. The owner's /devices lists each one's level and its kind's default */
 const SHARE_LEVELS=[['hidden','Hidden'],['see','See'],['control','Control']];
+/* a person's own level can also be full: control, and the actions the device's integration added (each as its integration confirms it). Only for a device that has such an action */
+const SHARE_FULL=['full','Full'];
 /* with who, one person's own level (null: the same as everyone); without, everyone's */
 async function saveSharing(t,level,who){
   if(who){const r=await api('PUT','/devices/'+enc(t)+'/sharing/'+enc(who),{sharing:level||null});const d=DEVINFO[t];if(d){const m=Object.assign({},d.sharing_by_person||{});if(r.chosen)m[who]=r.sharing;else delete m[who];d.sharing_by_person=m}return r}
@@ -162,4 +164,4 @@ function reporting(key){if(key==='host')return T.hostKnown&&T.hostUp;const v=vmB
 function devName(){return (S.session&&S.session.device)||'device'}
 function tick(){render()}
 
-export {isNode,nodeData,ROOMDATA,VMS,HOSTS,PASSKEYS,DISPLAYS,USERS,INVITES,SHARE_PEOPLE,loadSharePeople,ROOM_NAMES,ROOM_ORDER,ROOMS,CAT,DEVINFO,LAST,PREFS,HEALTHDATA,AUDIT,SCENEDEFS,PLUGINS,PLUGIN_FULL,NOTES,ENERGY,loadEnergy,saveEnergyTariff,energyOfTarget,setPrefs,AUDITLOAD,vmById,slug,escRe,roomByName,roomById,byTarget,classOf,capsOf,capOf,hasCap,targetsOf,nameOf,TGT,pickPrimaries,pluginOf,pluginLabel,S,person,isOwner,NR,D,T,stateOf,reasonOf,usable,TV_LABEL,tvLabel,tvWire,BULBID,keyOfTarget,targetOfKey,rebuildRoomMap,applyState,refreshState,refreshSoon,loadRooms,loadDevices,loadMachines,loadHealth,loadPasskeys,loadDisplays,loadUsers,loadScenes,loadPlugins,loadPluginFull,loadNotes,saveNotes,SHARE_LEVELS,saveSharing,loadAudit,loadAll,FAULTS,faultSection,faultValue,crashCount,reporting,devName,tick};
+export {isNode,nodeData,ROOMDATA,VMS,HOSTS,PASSKEYS,DISPLAYS,USERS,INVITES,SHARE_PEOPLE,loadSharePeople,ROOM_NAMES,ROOM_ORDER,ROOMS,CAT,DEVINFO,LAST,PREFS,HEALTHDATA,AUDIT,SCENEDEFS,PLUGINS,PLUGIN_FULL,NOTES,ENERGY,loadEnergy,saveEnergyTariff,energyOfTarget,setPrefs,AUDITLOAD,vmById,slug,escRe,roomByName,roomById,byTarget,classOf,capsOf,capOf,hasCap,targetsOf,nameOf,TGT,pickPrimaries,pluginOf,pluginLabel,S,person,isOwner,NR,D,T,stateOf,reasonOf,usable,TV_LABEL,tvLabel,tvWire,BULBID,keyOfTarget,targetOfKey,rebuildRoomMap,applyState,refreshState,refreshSoon,loadRooms,loadDevices,loadMachines,loadHealth,loadPasskeys,loadDisplays,loadUsers,loadScenes,loadPlugins,loadPluginFull,loadNotes,saveNotes,SHARE_LEVELS,SHARE_FULL,saveSharing,loadAudit,loadAll,FAULTS,faultSection,faultValue,crashCount,reporting,devName,tick};

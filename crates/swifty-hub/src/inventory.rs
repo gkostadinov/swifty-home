@@ -147,6 +147,7 @@ pub fn stored_devices(conn: &Connection) -> rusqlite::Result<Vec<StoredDevice>> 
         ))
     })?;
     let mut people = crate::sharing::people(conn)?;
+    let taps = crate::sharing::taps_by_instance(conn)?;
     let mut out = Vec::new();
     for row in rows {
         let ((target, instance, local_id), class, name, attrs, (origin, status, sharing)) = row?;
@@ -158,7 +159,20 @@ pub fn stored_devices(conn: &Connection) -> rusqlite::Result<Vec<StoredDevice>> 
         let sharing = sharing.as_deref().and_then(Sharing::parse);
         let pending = status == "pending";
         let people = people.remove(&target).unwrap_or_default();
-        out.push(StoredDevice { target, instance, local_id, class, name, attrs, origin, pending, sharing, people });
+        let taps = taps.get(&instance).cloned().unwrap_or_default();
+        out.push(StoredDevice {
+            target,
+            instance,
+            local_id,
+            class,
+            name,
+            attrs,
+            origin,
+            pending,
+            sharing,
+            people,
+            taps,
+        });
     }
     Ok(out)
 }

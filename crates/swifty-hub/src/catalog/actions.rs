@@ -952,4 +952,37 @@ pub static CATALOG: &[ActionDef] = &[
         executor: Executor::PluginRemove,
         expect: None,
     },
+    ActionDef {
+        id: "plugin.action_confirm",
+        aliases: &[],
+        label: "Choose how an integration's own action is confirmed",
+        tier: Tier::Critical,
+        targets: Targets::Instance,
+        params: &[
+            ParamDef {
+                name: "action",
+                kind: ParamKind::Label { max_len: 64 },
+                required: true,
+                help: "One of the actions this integration's plugin added, such as pve-mode.switch.",
+            },
+            ParamDef {
+                name: "confirm",
+                kind: ParamKind::Enum(&["tap", "passkey"]),
+                required: true,
+                help: "tap: a second tap confirms it, as for any tier 2 action. passkey: it needs your passkey.",
+            },
+        ],
+        description: "Lets one of an integration's own actions run with a tap to confirm instead of your passkey, or \
+                      asks for the passkey again.",
+        consequences: &[
+            "With a tap, whoever you share its device with in full (a family member or a wall display) can run it, \
+             each time with a second tap to confirm.",
+            "Only an action whose plugin asked for the passkey, and that the hub would let run with a tap, can be \
+             changed. Every other action that needs your passkey keeps needing it.",
+        ],
+        idempotent: true,
+        confirm_timeout_ms: 8_000,
+        executor: Executor::PluginActionConfirm,
+        expect: None,
+    },
 ];

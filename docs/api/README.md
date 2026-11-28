@@ -266,6 +266,31 @@ display's name is the one the owner gave in `display.pair`, else the one it sent
 the code; nothing else about pairing changes. Levels for one person name people of
 this hub only, so the site file does not carry them.
 
+A person's own level can also be `full`: `control`, and the actions the device's
+integration added. Those still follow their own tier on that integration, so one that
+needs the passkey stays the owner's (see the next section). `full` is only for one
+person, never everyone's level (`422 invalid_sharing`), and only for a device that has
+such an action (`422 invalid_sharing` otherwise).
+
+### A plugin's own action with a tap
+
+A plugin may ask for the passkey for an action of its own, as `pve-mode.switch` does.
+When the hub's floors would let it run with a tap (it is not on a computer, a host or a
+router), the owner can choose a tap to confirm instead, for one integration, with the
+critical action `plugin.action_confirm` (target: the instance id):
+
+```json
+{ "action": "plugin.action_confirm", "target": "pvemode", "params": { "action": "pve-mode.switch", "confirm": "tap" } }
+```
+
+`"confirm": "passkey"` goes back. A display can never make this choice. `GET /plugins`
+lists each instance's `actions`, with `confirm` (`passkey`, `tap` or `none`) and
+`can_tap`. With a tap chosen, the action is tier 2 on that integration's devices: the
+catalog lists it with `"tier": 2` and `"flow": "prepare_confirm"` for whoever may run
+it, and it is prepared and then confirmed with the token, as any tier 2 action. Someone
+other than the owner may run it only with the device shared with them in `full`.
+A tap prepared before the owner went back to the passkey no longer confirms.
+
 ## White lights
 
 A light that shows colour goes back to white with `light.white`, on the same targets

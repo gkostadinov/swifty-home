@@ -978,9 +978,11 @@ fn capabilities_page(sources: &Sources, catalog: &Catalog) -> Result<String, Str
         "When nothing above fits, a plugin declares a `CustomAction` in its manifest (manifest.md). The hub adds it \
          to the catalog as `<plugin id>.<verb>` and sends it as `Op::Custom { action, args }`. It reaches only a \
          device of the same plugin whose capabilities include `Capability::Custom { action }` with that id. Custom \
-         actions are for the owner only, and voice and Swifty never propose them.\n\n\
+         actions are for the owner only, unless the owner gives someone their device in `full`, and voice and \
+         Swifty never propose them.\n\n\
          The tier in the manifest is a request. The hub applies floors when it loads the manifest, and never lowers \
-         a tier:\n\n\
+         a tier on its own. Only the owner can, for an action its plugin asked the passkey for and that the floors \
+         would let run with a tap: `plugin.action_confirm` sets it to a tap on one integration.\n\n\
          - at least comfort;\n\
          - at least consequential when `idempotent` is false;\n\
          - at least critical on class `vm`, `host` or `router`;\n\

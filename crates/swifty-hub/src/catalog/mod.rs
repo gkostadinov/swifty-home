@@ -24,7 +24,10 @@ use swifty_plugin_api::{CapKind, Capability, DeviceClass, Expect, ParamDef, Para
 use crate::runtime::index::{DeviceIndex, IndexedDevice};
 
 pub use actions::{ACK_PARAM, AC_FANS, AC_MODES, CATALOG, METRICS, TV_INPUTS, TV_KEYS};
-pub use custom::{floor, register_plugins, registered, Registered, CONFIRM_TIMEOUT_RANGE_MS};
+pub use custom::{
+    floor, instance_actions, plugin_of, register_plugins, registered, tap, tap_tier, InstanceAction, Registered,
+    CONFIRM_TIMEOUT_RANGE_MS,
+};
 pub use describe::{
     console_offline_warning, describe, node_power_warning, takes_console_offline, Description, Facts,
     NODE_REBOOT_WARNING, NODE_SHUTDOWN_WARNING,
@@ -146,6 +149,9 @@ pub enum Executor {
     PluginReconfigure,
     /// Removes an instance with its devices, their places, and its secrets.
     PluginRemove,
+    /// Chooses how one of a plugin's own actions is confirmed on an instance's
+    /// devices: with the passkey, or with a tap where the hub's floors allow it.
+    PluginActionConfirm,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -177,6 +183,16 @@ pub fn find(id: &str) -> Option<&'static ActionDef> {
         .find(|def| def.id == id)
         .or_else(|| CATALOG.iter().find(|def| def.aliases.contains(&id)))
         .or_else(|| custom::find(id))
+}
+
+/// The action with this id as it runs on this target: [`find`], except that a
+/// plugin's own action the owner lets run with a tap on the target's integration is
+/// its tier 2 entry. Everything that decides how an action on a target is confirmed
+/// (the policy, prepare, step-up, confirm, the catalog) asks this.
+pub fn find_on(index: &DeviceIndex, id: &str, target: &str) -> Option<&'static ActionDef> {
+    let def = find(id)?;
+    let tapped = def.is_custom() && index.get(target).is_some_and(|device| device.taps.iter().any(|a| a == def.id));
+    Some(if tapped { custom::tap(def.id).unwrap_or(def) } else { def })
 }
 
 /// Every action: the standard table, then the custom actions in the order they

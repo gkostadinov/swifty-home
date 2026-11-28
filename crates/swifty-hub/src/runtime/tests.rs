@@ -44,6 +44,7 @@ fn stored(target: &str, instance: &str, local_id: &str, class: DeviceClass) -> S
         pending: false,
         sharing: None,
         people: Default::default(),
+        taps: Vec::new(),
     }
 }
 

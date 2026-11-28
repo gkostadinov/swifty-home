@@ -16,6 +16,11 @@
 //! `person_sharing` until the owner sets it back to "same as everyone" or the person
 //! is removed (a display revoked). Everyone without one follows the device's level.
 //!
+//! A person's own level can also be [`Sharing::Full`]: control, and the actions the
+//! device's integration added that need no passkey (a plugin's own action needs the
+//! passkey unless the owner chose a tap for it on that integration, see
+//! [`taps_by_instance`]). Everyone's level is never full.
+//!
 //! The device index carries both and `policy` reads them there, so the device list,
 //! the state, the catalog, events and every action route agree.
 
@@ -38,6 +43,10 @@ pub enum Sharing {
     /// it that does not need a passkey step-up. An action a plugin added stays the
     /// owner's.
     Control,
+    /// Control, and also the actions its integration's plugin added that need no
+    /// passkey (each still confirmed with a tap, when its tier asks for one). Only a
+    /// person's own level can be full, never everyone's: the owner picks who.
+    Full,
 }
 
 impl Sharing {
@@ -46,6 +55,7 @@ impl Sharing {
             Sharing::Hidden => "hidden",
             Sharing::See => "see",
             Sharing::Control => "control",
+            Sharing::Full => "full",
         }
     }
 
@@ -55,6 +65,7 @@ impl Sharing {
             "hidden" => Some(Sharing::Hidden),
             "see" => Some(Sharing::See),
             "control" => Some(Sharing::Control),
+            "full" => Some(Sharing::Full),
             _ => None,
         }
     }
@@ -72,7 +83,7 @@ impl Sharing {
     pub fn audience(self) -> Audience {
         match self {
             Sharing::Hidden => Audience::Owner,
-            Sharing::See | Sharing::Control => Audience::Family,
+            Sharing::See | Sharing::Control | Sharing::Full => Audience::Family,
         }
     }
 }
@@ -188,6 +199,48 @@ pub fn set_for_person(
     }
 }
 
+/// The plugin actions the owner lets run with a tap instead of the passkey, by
+/// instance. A database from before version 10 has none.
+pub fn taps_by_instance(conn: &Connection) -> rusqlite::Result<BTreeMap<String, Vec<String>>> {
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'action_taps')",
+        [],
+        |row| row.get(0),
+    )?;
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    if !exists {
+        return Ok(out);
+    }
+    let mut statement = conn.prepare("SELECT instance, action FROM action_taps ORDER BY instance, action")?;
+    let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+    for row in rows {
+        let (instance, action) = row?;
+        out.entry(instance).or_default().push(action);
+    }
+    Ok(out)
+}
+
+/// Lets a plugin action run with a tap on an instance's devices (`true`), or asks for
+/// the passkey again. Says whether anything changed.
+pub fn set_tap(
+    conn: &Connection,
+    instance: &str,
+    action: &str,
+    tap: bool,
+    now: i64,
+    by: &str,
+) -> rusqlite::Result<bool> {
+    let changed = if tap {
+        conn.execute(
+            "INSERT OR IGNORE INTO action_taps (instance, action, set_at, set_by) VALUES (?1, ?2, ?3, ?4)",
+            params![instance, action, now, by],
+        )?
+    } else {
+        conn.execute("DELETE FROM action_taps WHERE instance = ?1 AND action = ?2", params![instance, action])?
+    };
+    Ok(changed == 1)
+}
+
 /// Forgets every level a person was given: they were removed, or the display was
 /// revoked. Says how many there were.
 pub fn forget_person(conn: &Connection, person: &str) -> rusqlite::Result<usize> {
@@ -265,12 +318,13 @@ mod tests {
         assert_eq!(Sharing::Hidden.audience(), Audience::Owner);
         assert_eq!(Sharing::See.audience(), Audience::Family);
         assert_eq!(Sharing::Control.audience(), Audience::Family);
-        assert!(Sharing::Hidden < Sharing::See && Sharing::See < Sharing::Control);
+        assert!(Sharing::Hidden < Sharing::See && Sharing::See < Sharing::Control && Sharing::Control < Sharing::Full);
+        assert_eq!(Sharing::Full.audience(), Audience::Family);
     }
 
     #[test]
     fn the_levels_read_back_as_they_are_written() {
-        for level in [Sharing::Hidden, Sharing::See, Sharing::Control] {
+        for level in [Sharing::Hidden, Sharing::See, Sharing::Control, Sharing::Full] {
             assert_eq!(Sharing::parse(level.name()), Some(level));
             assert_eq!(serde_json::to_value(level).unwrap(), serde_json::json!(level.name()));
         }

@@ -293,6 +293,9 @@ impl SiteFile {
             if let Some(problem) = device.notes.as_deref().and_then(notes::problem) {
                 return refuse(format!("device {}: {problem}", device.target));
             }
+            if device.sharing == Some(Sharing::Full) {
+                return refuse(format!("device {}: full is given person by person, in the app", device.target));
+            }
         }
         let mut scene_ids = BTreeSet::new();
         for scene in &self.scenes {

@@ -75,6 +75,12 @@ async fn sharing_set(
     else {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "unknown_device", "No such device."));
     };
+    if body.sharing == Some(Sharing::Full) {
+        return Err(super::unprocessable(
+            "invalid_sharing",
+            "Full is given person by person: PUT /devices/{target}/sharing/{person}.",
+        ));
+    }
     let default = Sharing::default_for(class);
     let now = app.now();
     let stored = app.store.tx(|tx| -> Result<Option<Sharing>, ApiError> {
@@ -110,6 +116,11 @@ pub struct PersonShared {
 /// Gives one family member or one wall display a level of their own for a device,
 /// or (`null`, or leaving it out) puts them back to the same as everyone.
 ///
+/// `full` is control and also the actions its integration's plugin added, each as it
+/// is confirmed on that integration (a tap, when the owner chose that with
+/// `plugin.action_confirm`); one that needs the passkey still stays the owner's. It is
+/// only for a device that has such an action.
+///
 /// `person` is a person id: a family member's id from `GET /users`, or the
 /// `user_id` of a display from `GET /displays` (each paired display is a person of
 /// its own, so two displays can differ). `GET /sharing/people` lists both, with
@@ -136,8 +147,20 @@ async fn person_sharing_set(
     Path((target, person)): Path<(String, String)>,
     Body(body): Body<SharingBody>,
 ) -> Result<Json<PersonShared>, ApiError> {
-    if !app.registry.index().get(&target).is_some_and(|device| !device.pending) {
+    let Some(own_actions) = app
+        .registry
+        .index()
+        .get(&target)
+        .filter(|device| !device.pending)
+        .map(|device| device.has(swifty_plugin_api::CapKind::Custom))
+    else {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "unknown_device", "No such device."));
+    };
+    if body.sharing == Some(Sharing::Full) && !own_actions {
+        return Err(super::unprocessable(
+            "invalid_sharing",
+            "Full adds the actions a device's integration added, and this device has none. Control is all it takes.",
+        ));
     }
     let now = app.now();
     let (who, stored) = app.store.tx(|tx| -> Result<(SharedWith, Option<Sharing>), ApiError> {

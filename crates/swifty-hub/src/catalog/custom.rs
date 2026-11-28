@@ -5,12 +5,18 @@
 //! Consequential when a repeat would do the thing twice; at least Critical on a VM,
 //! a host or a router; never Read and never SafeDirection. A request below a floor
 //! is not an error: the tier is raised, and both values are kept so the plugin page
-//! can show them. Every custom action is owner-only, because the family's list
-//! names standard actions only, and voice and Swifty never offer one.
+//! can show them. A custom action is owner-only unless the owner gives someone its
+//! device in full (`Sharing::Full`), and voice and Swifty never offer one.
 //!
 //! Each action becomes one `ActionDef` that lives as long as the process, so
 //! `&'static ActionDef` holds for custom actions too and [`find`](super::find) stays
 //! a plain function.
+//!
+//! An action that needs the passkey only because its plugin asked for it (the hub's
+//! own floors would let it run with a tap) also gets a second entry, the same action
+//! at tier 2. The owner may choose it for the devices of one integration (see
+//! `action_taps` and [`find_on`](super::find_on)); it never shows in [`find`](super::find)
+//! or [`all`](super::all).
 
 use std::sync::RwLock;
 
@@ -31,6 +37,9 @@ pub struct Registered {
     pub requested: Tier,
     /// The entry the catalog uses, with the tier the hub applied.
     pub def: &'static ActionDef,
+    /// The same action confirmed with a tap (tier 2), when the owner may choose that:
+    /// its plugin asked for the passkey, and no floor of the hub's requires one.
+    pub tap: Option<&'static ActionDef>,
 }
 
 static REGISTERED: RwLock<Vec<Registered>> = RwLock::new(Vec::new());
@@ -57,6 +66,11 @@ fn of_rank(rank: u8) -> Tier {
 /// The tier the hub gives a custom action: what it asked for, raised to every
 /// floor that applies to it.
 pub fn floor(action: &CustomAction) -> Tier {
+    of_rank(rank(action.tier).max(least(action)))
+}
+
+/// The lowest rank the hub's floors allow a custom action, whatever it asked for.
+fn least(action: &CustomAction) -> u8 {
     let mut least = rank(Tier::Comfort);
     if !action.idempotent {
         least = least.max(rank(Tier::Consequential));
@@ -64,7 +78,15 @@ pub fn floor(action: &CustomAction) -> Tier {
     if matches!(action.class, DeviceClass::Vm | DeviceClass::Host | DeviceClass::Router) {
         least = least.max(rank(Tier::Critical));
     }
-    of_rank(rank(action.tier).max(least))
+    least
+}
+
+/// The tier the owner may choose instead of the passkey: a tap, when the action
+/// needs the passkey only because its plugin asked, and no floor of the hub's
+/// requires it. Never below a tap.
+pub fn tap_tier(action: &CustomAction) -> Option<Tier> {
+    let tap = least(action).max(rank(Tier::Consequential));
+    (floor(action) == Tier::Critical && tap < rank(Tier::Critical)).then(|| of_rank(tap))
 }
 
 /// Why this action cannot join the catalog, if it cannot: its id must be the
@@ -123,6 +145,8 @@ pub fn register_plugins(plugins: &[&'static dyn Plugin]) {
                 continue;
             }
             let def: &'static ActionDef = Box::leak(Box::new(build(action)));
+            let tap = tap_tier(action)
+                .map(|tier| -> &'static ActionDef { Box::leak(Box::new(ActionDef { tier, ..build(action) })) });
             if def.tier != action.tier {
                 tracing::info!(
                     plugin = manifest.id,
@@ -132,7 +156,7 @@ pub fn register_plugins(plugins: &[&'static dyn Plugin]) {
                     "a custom action's tier was raised to the hub's floor"
                 );
             }
-            registered.push(Registered { plugin: manifest.id, requested: action.tier, def });
+            registered.push(Registered { plugin: manifest.id, requested: action.tier, def, tap });
         }
     }
 }
@@ -148,6 +172,60 @@ pub(super) fn find(id: &str) -> Option<&'static ActionDef> {
     registered.iter().find(|known| known.def.id == id).map(|known| known.def)
 }
 
+/// The custom action with this id, confirmed with a tap, when the owner may choose that.
+pub fn tap(id: &str) -> Option<&'static ActionDef> {
+    let registered = REGISTERED.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+    registered.iter().find(|known| known.def.id == id).and_then(|known| known.tap)
+}
+
+/// One of the actions an instance's plugin added, as it is confirmed on the
+/// instance's devices. `plugin.action_confirm` changes `confirm`.
+#[derive(Debug, Clone, serde::Serialize, utoipa::ToSchema)]
+pub struct InstanceAction {
+    pub id: &'static str,
+    pub label: &'static str,
+    /// The tier it has on this instance's devices: 0 read, 1 comfort, 2 consequential,
+    /// 3 critical.
+    #[schema(value_type = crate::http::actions::TierWire)]
+    pub tier: serde_json::Value,
+    /// `passkey`, `tap` (a second tap), or `none` (it runs at once).
+    pub confirm: &'static str,
+    /// Whether the owner may choose between the passkey and a tap for it.
+    pub can_tap: bool,
+}
+
+/// The actions this plugin added, as they are confirmed on one of its instances,
+/// given the actions the owner lets run with a tap there.
+pub fn instance_actions(plugin: &str, tapped: &[String]) -> Vec<InstanceAction> {
+    registered()
+        .into_iter()
+        .filter(|known| known.plugin == plugin)
+        .map(|known| {
+            let def = match known.tap {
+                Some(tap) if tapped.iter().any(|action| action == known.def.id) => tap,
+                _ => known.def,
+            };
+            InstanceAction {
+                id: def.id,
+                label: def.label,
+                tier: def.tier.wire(),
+                confirm: match crate::policy::flow(def.tier) {
+                    crate::policy::Flow::StepUp => "passkey",
+                    crate::policy::Flow::Confirm => "tap",
+                    crate::policy::Flow::Direct => "none",
+                },
+                can_tap: known.tap.is_some(),
+            }
+        })
+        .collect()
+}
+
+/// The plugin that declared this custom action.
+pub fn plugin_of(id: &str) -> Option<&'static str> {
+    let registered = REGISTERED.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+    registered.iter().find(|known| known.def.id == id).map(|known| known.plugin)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use std::sync::Arc;
@@ -159,7 +237,7 @@ pub(crate) mod tests {
     };
 
     use super::*;
-    use crate::catalog::{all, find, plan, Context};
+    use crate::catalog::{all, find, find_on, plan, Context};
     use crate::policy::{self, Role};
     use crate::runtime::index::{DeviceIndex, IndexedDevice};
 
@@ -283,6 +361,7 @@ pub(crate) mod tests {
             pending: false,
             shared: None,
             people: Default::default(),
+            taps: Vec::new(),
         }
     }
 
@@ -345,6 +424,52 @@ pub(crate) mod tests {
         assert_eq!(every[..CATALOG.len()], standard[..]);
         let custom: Vec<&str> = every[CATALOG.len()..].iter().copied().filter(|id| id.starts_with("floors.")).collect();
         assert_eq!(custom, of_floors().iter().map(|known| known.def.id).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn the_owner_may_let_a_passkey_action_run_with_a_tap_where_the_floors_allow() {
+        use crate::policy::Who;
+        use crate::runtime::index::with_person_sharing;
+        use crate::sharing::Sharing;
+        register();
+        // Its plugin asked for the passkey, and nothing else requires it: a tap may do.
+        assert_eq!(tap("floors.kept").map(|def| def.tier), Some(Tier::Consequential));
+        assert_eq!(tap_tier(&FLOORS.actions[6]), Some(Tier::Consequential));
+        // A computer's, a host's or a router's action always needs it; one without a
+        // passkey has nothing to lower.
+        for id in ["floors.vm", "floors.host", "floors.router", "floors.ok", "floors.again"] {
+            assert!(tap(id).is_none(), "{id}");
+        }
+        let kept = find("floors.kept").unwrap();
+        assert_eq!(kept.tier, Tier::Critical, "the catalog itself keeps the passkey");
+        assert!(!all().iter().any(|def| std::ptr::eq(*def, tap("floors.kept").unwrap())), "never listed on its own");
+
+        // Only on the devices of an integration where the owner chose it.
+        let mut tapped = device("tapped", "floors", DeviceClass::Light, names("floors.kept"));
+        tapped.taps = vec!["floors.kept".to_string()];
+        let index = DeviceIndex::new([device("plain", "floors", DeviceClass::Light, names("floors.kept")), tapped]);
+        assert_eq!(find_on(&index, "floors.kept", "plain").unwrap().tier, Tier::Critical);
+        assert_eq!(find_on(&index, "floors.kept", "tapped").unwrap().tier, Tier::Consequential);
+        assert_eq!(find_on(&index, "floors.ok", "tapped").unwrap().tier, Tier::Comfort, "another action as it is");
+        assert_eq!(find_on(&index, "light.power", "tapped").unwrap().id, "light.power", "a standard one as it is");
+
+        // Who may run it: the owner always, someone else with it in full where it takes a tap.
+        let index = with_person_sharing(
+            &index,
+            &[
+                ("tapped", "full", Sharing::Full),
+                ("tapped", "control", Sharing::Control),
+                ("plain", "full", Sharing::Full),
+            ],
+        );
+        let family = |person| Who::new(Role::Family, person);
+        assert!(policy::may_run(&index, family("full"), "floors.kept", "tapped"));
+        assert!(!policy::may_run(&index, family("control"), "floors.kept", "tapped"), "control is not enough");
+        assert!(!policy::may_run(&index, family("full"), "floors.kept", "plain"), "the passkey stays the owner's");
+        assert!(!policy::may_run(&index, family("someone"), "floors.kept", "tapped"));
+        assert!(policy::may_run(&index, Who::new(Role::Owner, "owner"), "floors.kept", "plain"));
+        // Full still runs the catalog's own actions, as control does.
+        assert!(policy::may_run(&index, family("full"), "state.read", "tapped"));
     }
 
     #[test]

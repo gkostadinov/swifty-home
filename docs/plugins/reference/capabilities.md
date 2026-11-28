@@ -165,12 +165,13 @@ These act on the hub itself, not on a device through a plugin. A plugin never re
 | `plugin.add` | 3 critical | the word `new` | Starts the guided setup of a new integration. |
 | `plugin.reconfigure` | 3 critical | an integration (a plugin instance), by its id | Starts the guided setup of this integration again, from its stored settings. |
 | `plugin.remove` | 3 critical | an integration (a plugin instance), by its id | Removes this integration with its devices, their places in rooms, the favourites that name them, and its secrets. Nothing is sent to the devices. |
+| `plugin.action_confirm` | 3 critical | an integration (a plugin instance), by its id | Lets one of an integration's own actions run with a tap to confirm instead of your passkey, or asks for the passkey again. |
 
 ## Custom actions and their floors
 
-When nothing above fits, a plugin declares a `CustomAction` in its manifest (manifest.md). The hub adds it to the catalog as `<plugin id>.<verb>` and sends it as `Op::Custom { action, args }`. It reaches only a device of the same plugin whose capabilities include `Capability::Custom { action }` with that id. Custom actions are for the owner only, and voice and Swifty never propose them.
+When nothing above fits, a plugin declares a `CustomAction` in its manifest (manifest.md). The hub adds it to the catalog as `<plugin id>.<verb>` and sends it as `Op::Custom { action, args }`. It reaches only a device of the same plugin whose capabilities include `Capability::Custom { action }` with that id. Custom actions are for the owner only, unless the owner gives someone their device in `full`, and voice and Swifty never propose them.
 
-The tier in the manifest is a request. The hub applies floors when it loads the manifest, and never lowers a tier:
+The tier in the manifest is a request. The hub applies floors when it loads the manifest, and never lowers a tier on its own. Only the owner can, for an action its plugin asked the passkey for and that the floors would let run with a tap: `plugin.action_confirm` sets it to a tap on one integration.
 
 - at least comfort;
 - at least consequential when `idempotent` is false;

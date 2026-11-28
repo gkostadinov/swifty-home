@@ -125,8 +125,10 @@ reference with every operation, state and timeout is in
 manifest, with a requested tier, a parameter schema, whether it is idempotent, and an
 `Expect` rule saying how the reading shows it worked. The hub raises the tier to its
 floors (at least comfort; consequential if not idempotent; critical on computers;
-never read or safe-direction). Custom actions are owner-only and never offered by
-voice or Swifty.
+never read or safe-direction). Custom actions are owner-only unless a person has the
+device in `full`, and never offered by voice or Swifty. The owner may let one that its
+plugin asks the passkey for run with a tap on one integration, where the floors allow
+(`plugin.action_confirm`); [`catalog::find_on`] gives the action as it runs on a target.
 
 ### The manifest
 

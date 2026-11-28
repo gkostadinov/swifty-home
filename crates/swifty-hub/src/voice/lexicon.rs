@@ -400,6 +400,7 @@ mod tests {
             pending: false,
             shared: None,
             people: Default::default(),
+            taps: Vec::new(),
         }
     }
 

@@ -38,6 +38,8 @@ const TIER={0:'reading',1:'just happens',2:'asks you to confirm',3:'needs your p
 const TIER_OF={read:0,comfort:1,consequential:2,critical:3,safe_direction:'S'};
 const tierKey=t=>TIER_OF[t]!=null?TIER_OF[t]:t;
 const tierWord=t=>{const k=tierKey(t);return TIER[k]!=null?TIER[k]:String(t)};
+/* how one of an integration's own actions is confirmed on its devices now */
+const CONFIRM_WORD={passkey:'Needs your passkey',tap:'A second tap confirms it',none:'Runs at once'};
 /* re-render whichever of these pages is open */
 const reopen=type=>{if(SHEET.open&&SHEET.type===type)openSheet(type,null,{replace:true,focus:'keep'})};
 async function afterChange(){await loadPlugins();await loadDevices();await loadMachines().catch(()=>{});await refreshState();render()}
@@ -77,6 +79,8 @@ const integrationsSheets={
       ${reach.cloud?`<p class="p2">It goes through ${esc(reach.vendor)}’s servers.${reach.official?'':' '+esc(reach.vendor)+' does not document this for others: it can stop working whenever they change something.'}</p>`:''}
       <h3 class="roomhead" style="font-size:17px">Devices</h3>
       ${devs.length?`<div class="rows">${devs.map(t=>row(iconOf(t),esc(nameOf(t)),esc(deviceWord(t)),null,`data-open="${esc(cardSheet(t))}"`)).join('')}</div>`:'<p class="quiet">No devices from this integration yet.</p>'}
+      ${(i.actions||[]).length?`<h3 class="roomhead" style="font-size:17px">Actions of its own</h3><div class="rows">${(i.actions||[]).map(a=>`<div class="rowi" data-actrow="${esc(a.id)}"><div class="t"><b>${esc(a.label||a.id)}</b><small>${esc(CONFIRM_WORD[a.confirm]||a.confirm)}</small></div>${a.can_tap?`<button class="pill" data-tapact="${esc(a.id)}" data-to="${a.confirm==='tap'?'passkey':'tap'}">${a.confirm==='tap'?'Ask for my passkey':'Confirm with a tap'}</button>`:''}</div>`).join('')}</div>
+      <p class="p2">With a tap, the people and displays you share its device with in <b>Full</b> can use it, each time with a second tap to confirm. Changing this asks for your passkey.</p>`:''}
       <h3 class="roomhead" style="font-size:17px">Change it</h3>
       ${here?`<div class="acts" id="in-again"><button class="btn primary" data-again>Set up again</button></div>
       <p class="p2">Runs its setup again, starting from what it has: after a new pairing, a changed address or a new token.</p>`:`<p class="p2">This build of Swifty Home does not have the plugin this was made with, so it cannot be set up again. It can still be removed.</p>`}
@@ -86,6 +90,10 @@ const integrationsSheets={
     return {title:instName(i),html,
       mount(root){off=onEvent('plugin',d=>{if(!d||!d.instance||d.instance===id){if(!$('[data-guard]',root))reopen('integration:'+id)}});
         const again=$('[data-again]',root);if(again)again.onclick=()=>setUpAgain(id,$('#in-again',root));
+        $$('[data-tapact]',root).forEach(b=>b.onclick=()=>{const act=b.dataset.tapact,to=b.dataset.to;const a0=(i.actions||[]).find(x=>x.id===act)||{};
+          const a=ACT.integration('plugin.action_confirm',id,{action:act,confirm:to},(to==='tap'?'Let ':'Ask the passkey for ')+(a0.label||act)+(to==='tap'?' run with a tap':''));a.doneText='Done';
+          a.onDone=async()=>{await afterChange();toast(to==='tap'?'It runs with a tap to confirm now.':'It needs your passkey again.','ok');reopen('integration:'+id)};
+          armGuard(a,b.closest('.rowi'),{channel:'touch'})});
         $('[data-remove]',root).onclick=()=>{const a=ACT.integration('plugin.remove',id,{},'Remove '+instName(i)+(i.id!==i.plugin?' ('+i.id+')':''));a.holdLabel='Hold to remove';a.doneText='Removed';
           a.onDone=async()=>{await afterChange();toast(instName(i)+' is removed.','ok');if(SHEET.open&&SHEET.type==='integration:'+id){SHEET.stack=[];openSheet('integrations',null,{replace:true})}};
           armGuard(a,$('#in-remove',root),{channel:'touch'})}},

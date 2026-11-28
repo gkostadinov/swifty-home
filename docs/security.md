@@ -43,7 +43,12 @@ and, just as plainly, what does not. To report a problem, see
   their own for a device, wider or narrower (each display is a person of its own, so a
   board with a display per profile can show each profile something different). It wins
   for that person only; everyone else keeps the device's level, and it goes when the
-  person is removed or the display revoked. *Control* never reaches an action that
+  person is removed or the display revoked. A person's own level can also be *full*:
+  control, and the actions the device's integration added, but only those that need no
+  passkey. A plugin's own action that asks for the passkey keeps needing it unless the
+  owner, with the passkey, chooses a tap to confirm for it on that integration
+  (`plugin.action_confirm`), and only where the hub's floors allow a tap: never on a
+  computer, a host or a router. *Control* never reaches an action that
   needs a passkey step-up, nor one a plugin added: those stay the owner's whatever is
   shared, and a display never runs a tier 3 action at all. A tier 2 action still needs
   its confirmation. Without a choice, each device keeps its class's default above, so
@@ -114,8 +119,9 @@ passthrough, and there never will be.
   hash of exactly that action, target, parameters, session and prepared id. It is
   valid 60 seconds and works once. A signature for one action cannot approve
   another.
-- A plugin's own custom actions are owner-only, never offered by voice or Swifty,
-  and get at least the tier the hub's floors require: never read or safe-direction,
+- A plugin's own custom actions are owner-only unless the owner gives a person a
+  device in *full*, never offered by voice or Swifty, and get at least the tier the
+  hub's floors require: never read or safe-direction,
   at least consequential if repeating it is not harmless, critical on computers.
   The plugin asks; the hub decides.
 - Things that cannot be undone are sent once. Repeats are suppressed by single-use

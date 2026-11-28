@@ -60,7 +60,7 @@ pub const API_PREFIX: &str = "/api/v1";
 /// The API's version. Within a major version nothing is removed or renamed; the
 /// minor version moves when something is added.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 4;
+pub const API_MINOR: u32 = 5;
 /// The header every response carries, with [`API_MAJOR`] as its value.
 pub const API_HEADER: &str = "x-swifty-api";
 

@@ -1,5 +1,5 @@
 import {$,$$,esc,ICON} from '../core/util.js';
-import {DEVINFO,LAST,NOTES,TGT,isNode,classOf,nameOf,byTarget,isOwner,NR,stateOf,reasonOf,usable,keyOfTarget,loadNotes,saveNotes,SHARE_LEVELS,SHARE_PEOPLE,saveSharing} from '../core/store.js';
+import {DEVINFO,LAST,NOTES,TGT,isNode,classOf,nameOf,byTarget,isOwner,NR,stateOf,reasonOf,usable,keyOfTarget,loadNotes,saveNotes,SHARE_LEVELS,SHARE_FULL,SHARE_PEOPLE,hasCap,saveSharing} from '../core/store.js';
 import {toast} from '../ui/toast.js';
 import {row,roomOf} from '../ui/sheets.js';
 
@@ -70,7 +70,9 @@ const notesBlock=(t,whose)=>!isOwner()||!t?'':`<h3 class="roomhead" style="font-
 /* ---------- sharing: how far family members and wall displays may use a device. Only the owner chooses, here or on the Sharing page; the hub enforces it ---------- */
 const SHARE_SAYS={hidden:'Only you see it.',see:'Family and wall displays see it and how it is, and can’t change it.',control:'Family and wall displays see it and can use it. Anything that needs your passkey stays yours.'};
 const SHARE_DONE={hidden:'Hidden from family and displays.',see:'Family and displays can see it.',control:'Family and displays can use it.'};
-const shareWord=v=>(SHARE_LEVELS.find(([k])=>k===v)||[v,v])[1];
+const shareWord=v=>(SHARE_LEVELS.concat([SHARE_FULL]).find(([k])=>k===v)||[v,v])[1];
+/* the levels one person can get for a device: full only where its integration added actions of its own */
+const personLevels=t=>hasCap(t,'custom')?SHARE_LEVELS.concat([SHARE_FULL]):SHARE_LEVELS;
 function shareSays(t){const d=DEVINFO[t]||{};return (SHARE_SAYS[d.sharing]||'')+(d.sharing&&d.sharing===d.sharing_default?' That is the default for this kind of device.':'')}
 /* the three levels as one control; with says, the line under it that says what the level means */
 function shareInner(t,says){const d=DEVINFO[t];if(!d||!d.sharing)return '';
@@ -81,10 +83,10 @@ const sameAs=t=>'Same as everyone ('+shareWord((DEVINFO[t]||{}).sharing).toLower
 function personSays(t,p){const own=ownOf(t,p);return own?'Their own: '+shareWord(own).toLowerCase()+' · everyone: '+shareWord((DEVINFO[t]||{}).sharing).toLowerCase():sameAs(t)}
 /* a menu per family member and paired display: the same as everyone, or a level of their own, wider or narrower */
 function peopleInner(t){if(!SHARE_PEOPLE.length)return '';
-  return `<p class="p2">Each person and display can also have a level of their own.</p><div class="sharepeople">${SHARE_PEOPLE.map(p=>`<label class="shareperson"><span class="t"><b>${esc(p.name)}</b><small>${p.kind==='display'?'display':'family'}</small></span><select class="field" data-share-person="${esc(p.id)}" aria-label="Sharing of ${esc(nameOf(t))} with ${esc(p.name)}"><option value="">${esc(sameAs(t))}</option>${SHARE_LEVELS.map(([v,l])=>`<option value="${v}"${ownOf(t,p.id)===v?' selected':''}>${l}</option>`).join('')}</select></label>`).join('')}</div>`}
+  return `<p class="p2">Each person and display can also have a level of their own.${hasCap(t,'custom')?' <b>Full</b> also lets them use what its integration added, such as switching a mode, when it takes a tap rather than your passkey.':''}</p><div class="sharepeople">${SHARE_PEOPLE.map(p=>`<label class="shareperson"><span class="t"><b>${esc(p.name)}</b><small>${p.kind==='display'?'display':'family'}</small></span><select class="field" data-share-person="${esc(p.id)}" aria-label="Sharing of ${esc(nameOf(t))} with ${esc(p.name)}"><option value="">${esc(sameAs(t))}</option>${personLevels(t).map(([v,l])=>`<option value="${v}"${ownOf(t,p.id)===v?' selected':''}>${l}</option>`).join('')}</select></label>`).join('')}</div>`}
 /* one person's level as one control on the Sharing page: the same as everyone, or one of the three */
 function personInner(t,p){const d=DEVINFO[t];if(!d||!d.sharing)return '';const own=ownOf(t,p);
-  return `<div class="segc" role="group" aria-label="Sharing of ${esc(nameOf(t))}">${[['','Same']].concat(SHARE_LEVELS).map(([v,l])=>`<button data-pshare="${v}" data-pshare-who="${esc(p)}" aria-pressed="${v===own}">${l}</button>`).join('')}</div>`}
+  return `<div class="segc" role="group" aria-label="Sharing of ${esc(nameOf(t))}">${[['','Same']].concat(personLevels(t)).map(([v,l])=>`<button data-pshare="${v}" data-pshare-who="${esc(p)}" aria-pressed="${v===own}">${l}</button>`).join('')}</div>`}
 const shareBlock=(t,whose)=>!isOwner()||!t||!DEVINFO[t]||!DEVINFO[t].sharing?'':`<h3 class="roomhead" style="font-size:17px">${whose?'Sharing of the '+esc(whose):'Shared with family and displays'}</h3><div class="share" data-share-of="${esc(t)}">${shareInner(t,true)}<div data-share-people>${peopleInner(t)}</div></div>`;
 /* under a device's name on the Sharing page: whether the owner changed it, and from what, and how many have a level of their own */
 function shareDefault(t){const d=DEVINFO[t]||{};const own=Object.keys(d.sharing_by_person||{}).length;

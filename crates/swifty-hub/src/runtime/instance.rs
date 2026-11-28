@@ -60,6 +60,8 @@ pub struct StoredDevice {
     pub sharing: Option<crate::sharing::Sharing>,
     /// The levels the owner gave single people for it, by person id.
     pub people: std::collections::BTreeMap<String, crate::sharing::Sharing>,
+    /// The plugin actions the owner lets run with a tap on its instance's devices.
+    pub taps: Vec<String>,
 }
 
 impl StoredDevice {

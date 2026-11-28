@@ -41,6 +41,9 @@ pub struct IndexedDevice {
     /// person) for it, by person id. Each wins over [`Self::sharing`] for that
     /// person only.
     pub people: BTreeMap<String, Sharing>,
+    /// The plugin actions the owner lets run with a tap on its integration's devices,
+    /// instead of the passkey. See [`crate::catalog::find_on`].
+    pub taps: Vec<String>,
 }
 
 impl IndexedDevice {
@@ -202,6 +205,7 @@ pub fn build(instances: &[Arc<Instance>], devices: &[StoredDevice]) -> DeviceInd
             pending: stored.pending,
             shared: stored.sharing,
             people: stored.people.clone(),
+            taps: stored.taps.clone(),
         };
         device.audience = device.sharing().audience();
         Some(device)
@@ -351,6 +355,7 @@ pub(crate) mod fixture {
             pending,
             shared: None,
             people: BTreeMap::new(),
+            taps: Vec::new(),
         })
     }
 
@@ -615,6 +620,7 @@ mod tests {
             pending,
             sharing: None,
             people: BTreeMap::new(),
+            taps: Vec::new(),
         }
     }
 

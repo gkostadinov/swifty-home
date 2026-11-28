@@ -2343,6 +2343,37 @@
         ],
         "description": "One instance in full."
       },
+      "InstanceAction": {
+        "description": "One of the actions an instance's plugin added, as it is confirmed on the\ninstance's devices. `plugin.action_confirm` changes `confirm`.",
+        "properties": {
+          "can_tap": {
+            "description": "Whether the owner may choose between the passkey and a tap for it.",
+            "type": "boolean"
+          },
+          "confirm": {
+            "description": "`passkey`, `tap` (a second tap), or `none` (it runs at once).",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "tier": {
+            "$ref": "#/components/schemas/TierWire",
+            "description": "The tier it has on this instance's devices: 0 read, 1 comfort, 2 consequential,\n3 critical."
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "tier",
+          "confirm",
+          "can_tap"
+        ],
+        "type": "object"
+      },
       "InstanceDevice": {
         "description": "A device of an instance.",
         "properties": {
@@ -2371,6 +2402,13 @@
       "InstanceSummary": {
         "description": "A configured instance of a plugin.",
         "properties": {
+          "actions": {
+            "description": "The actions its plugin added, and how each is confirmed on its devices.",
+            "items": {
+              "$ref": "#/components/schemas/InstanceAction"
+            },
+            "type": "array"
+          },
           "config_version": {
             "description": "The plugin's config version its config was written for.",
             "format": "int32",
@@ -2442,7 +2480,8 @@
           "readiness",
           "health",
           "secrets",
-          "devices"
+          "devices",
+          "actions"
         ],
         "type": "object"
       },
@@ -5855,7 +5894,8 @@
         "enum": [
           "hidden",
           "see",
-          "control"
+          "control",
+          "full"
         ],
         "type": "string"
       },
@@ -6803,7 +6843,7 @@
       "name": "Apache-2.0"
     },
     "title": "Swifty Home API",
-    "version": "1.4"
+    "version": "1.5"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -8393,7 +8433,7 @@
     },
     "/api/v1/devices/{target}/sharing/{person}": {
       "put": {
-        "description": "`person` is a person id: a family member's id from `GET /users`, or the\n`user_id` of a display from `GET /displays` (each paired display is a person of\nits own, so two displays can differ). `GET /sharing/people` lists both, with\nnames. The level wins over the device's own for that person only, wider or\nnarrower, and keeps holding when the device's level changes. `control` still\nnever reaches an action that needs a passkey step-up, or one a plugin added.\nThe owner cannot be given a level: the owner has everything. Audited as\n`device.sharing` with the person.",
+        "description": "`full` is control and also the actions its integration's plugin added, each as it\nis confirmed on that integration (a tap, when the owner chose that with\n`plugin.action_confirm`); one that needs the passkey still stays the owner's. It is\nonly for a device that has such an action.\n\n`person` is a person id: a family member's id from `GET /users`, or the\n`user_id` of a display from `GET /displays` (each paired display is a person of\nits own, so two displays can differ). `GET /sharing/people` lists both, with\nnames. The level wins over the device's own for that person only, wider or\nnarrower, and keeps holding when the device's level changes. `control` still\nnever reaches an action that needs a passkey step-up, or one a plugin added.\nThe owner cannot be given a level: the owner has everything. Audited as\n`device.sharing` with the person.",
         "operationId": "person_sharing_set",
         "parameters": [
           {

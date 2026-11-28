@@ -217,6 +217,8 @@ pub struct Loaded {
     pub registry: Registry,
     pub specs: Vec<InstanceSpec>,
     pub devices: Vec<StoredDevice>,
+    /// The plugin actions the owner lets run with a tap, by instance.
+    pub taps: std::collections::BTreeMap<String, Vec<String>>,
     /// The mode in the configuration: the one the hub runs in once started.
     pub live: bool,
 }
@@ -225,15 +227,20 @@ impl Loaded {
     /// Reads the database without writing to it.
     pub fn read(config: &Config) -> Result<Self, CliError> {
         let store = Store::open_for_inspection(&config.database_path()).map_err(CliError::new)?;
-        let (specs, devices) = store
+        let (specs, devices, taps) = store
             .with(|conn| -> rusqlite::Result<_> {
-                Ok((inventory::instance_specs(conn)?, inventory::stored_devices(conn)?))
+                Ok((
+                    inventory::instance_specs(conn)?,
+                    inventory::stored_devices(conn)?,
+                    swifty_hub::sharing::taps_by_instance(conn)?,
+                ))
             })
             .map_err(database_error)?;
         let registry =
             Registry::new(false, crate::plugins::compiled_in(), secret_store(config), (&config.network).into());
         registry.load(specs.clone(), devices.clone());
-        Ok(Self { registry, specs, devices, live: config.live })
+        catalog::register_plugins(&crate::plugins::compiled_in());
+        Ok(Self { registry, specs, devices, taps, live: config.live })
     }
 }
 
@@ -379,6 +386,7 @@ fn instance_summary(loaded: &Loaded, spec: &InstanceSpec) -> Value {
         "secrets": secrets,
         "devices": devices,
         "setup_open": Value::Null,
+        "actions": catalog::instance_actions(&spec.plugin, loaded.taps.get(&spec.id).map_or(&[][..], Vec::as_slice)),
     })
 }
 

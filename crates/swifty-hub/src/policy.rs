@@ -67,7 +67,7 @@ impl<'a> Who<'a> {
     /// How far this device is shared with this person. The owner has everything.
     fn level(self, index: &DeviceIndex, target: &str) -> Sharing {
         if self.is_owner() {
-            Sharing::Control
+            Sharing::Full
         } else {
             index.sharing_for(target, self.person)
         }
@@ -130,14 +130,17 @@ pub fn may_see(index: &DeviceIndex, who: Who<'_>, target: &str) -> bool {
 /// catalog for what it lists.
 ///
 /// A family member runs an action aimed at a device of the kind it is for only when
-/// the device is shared with them with [`Sharing::Control`], the action is the
-/// catalog's own (not one a plugin added) and it does not need a passkey step-up.
-/// Anything else is owner-only unless it is one of the house-wide [`FAMILY_ACTIONS`].
+/// the device is shared with them with [`Sharing::Control`] and the action does not
+/// need a passkey step-up there, and an action its plugin added only with
+/// [`Sharing::Full`]. Anything else is owner-only unless it is one of the house-wide
+/// [`FAMILY_ACTIONS`]. The tier is the one the action has on that device: a plugin's
+/// own action needs the passkey unless the owner chose a tap for it there
+/// ([`catalog::find_on`]).
 pub fn may_run(index: &DeviceIndex, who: Who<'_>, action: &str, target: &str) -> bool {
     match who.role {
         Role::Owner => true,
         Role::Family if action == "state.read" => may_see(index, who, target),
-        Role::Family => match (catalog::find(action), index.get(target)) {
+        Role::Family => match (catalog::find_on(index, action, target), index.get(target)) {
             (Some(def), Some(device)) if def.targets.class() == Some(device.class) => {
                 shared_to_run(def, device.sharing_for(who.person))
             }
@@ -158,11 +161,12 @@ pub fn may_run_somewhere(index: &DeviceIndex, who: Who<'_>, action: &str) -> boo
 }
 
 /// Whether someone other than the owner, with a device shared this far, may run this
-/// action on it. With nothing chosen, a device of the family's classes is
-/// controlled, and the catalog's own actions on those classes that need no step-up
-/// are exactly what the family could always run on them.
+/// action (as it runs on that device) on it. With nothing chosen, a device of the
+/// family's classes is controlled, and the catalog's own actions on those classes
+/// that need no step-up are exactly what the family could always run on them.
 fn shared_to_run(def: &ActionDef, level: Sharing) -> bool {
-    level == Sharing::Control && def.tier != Tier::Critical && !def.is_custom()
+    let enough = if def.is_custom() { Sharing::Full } else { Sharing::Control };
+    level >= enough && def.tier != Tier::Critical
 }
 
 /// Whether this person may have a step of a house-wide action (a room, a scene,
@@ -170,7 +174,7 @@ fn shared_to_run(def: &ActionDef, level: Sharing) -> bool {
 /// shared with them with control. "All lights off" from a family member leaves alone
 /// a light the owner hid from them or shares to be seen only.
 pub fn may_reach(index: &DeviceIndex, who: Who<'_>, target: &str) -> bool {
-    who.level(index, target) == Sharing::Control
+    who.level(index, target) >= Sharing::Control
 }
 
 /// The steps of a plan this person may have run: for the owner all of them, for

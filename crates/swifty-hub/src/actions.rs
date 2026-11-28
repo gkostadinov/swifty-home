@@ -33,6 +33,7 @@ use crate::policy::{self, Channel, Flow, Role, Who};
 use crate::rooms;
 use crate::runtime::index::DeviceIndex;
 use crate::runtime::{Availability, Dispatched};
+use crate::sharing;
 use crate::{notes, plugin_actions, scenes, setup, users};
 
 const READ_TIMEOUT: Duration = Duration::from_secs(3);
@@ -344,6 +345,30 @@ fn target_refusal(app: &App, index: &DeviceIndex, def: &ActionDef, target: &str)
     Ok(refusal)
 }
 
+/// Why one of a plugin's own actions cannot have its confirmation chosen on this
+/// instance: it is not an action this instance's plugin added, or the hub always asks
+/// the passkey for it (its floors do, as on a computer or a host).
+fn tap_refusal(app: &App, instance: &str, params: &Value) -> Result<Option<ApiError>, ApiError> {
+    let action = params.get("action").and_then(Value::as_str).unwrap_or_default();
+    let plugin =
+        app.store.with(inventory::instance_specs)?.into_iter().find(|spec| spec.id == instance).map(|spec| spec.plugin);
+    let own = plugin.is_some_and(|plugin| catalog::plugin_of(action) == Some(plugin.as_str()));
+    if !own {
+        return Ok(Some(unprocessable(
+            "invalid_params",
+            format!("{action} is not an action of this integration's own"),
+        )));
+    }
+    if catalog::tap(action).is_none() {
+        return Ok(Some(ApiError::new(
+            StatusCode::CONFLICT,
+            "passkey_always",
+            "The hub always asks for the passkey for this action.",
+        )));
+    }
+    Ok(None)
+}
+
 fn unknown_scene() -> ApiError {
     ApiError::new(StatusCode::NOT_FOUND, "unknown_scene", "There is no such scene here.")
 }
@@ -396,7 +421,9 @@ fn plan_all(app: &App, def: &ActionDef, target: &str, params: &Value) -> Result<
 /// Every check that does not depend on the flow: this person may do it, the action
 /// exists, the target is allowed, the parameters fit, and the device can be used.
 fn validate(app: &App, attempt: &Attempt<'_>) -> Result<Validated, ApiError> {
-    let Some(def) = catalog::find(attempt.action) else {
+    // As it runs on this target: a plugin's own action the owner lets run with a tap
+    // on the target's integration is its tier 2 entry.
+    let Some(def) = catalog::find_on(&app.registry.index(), attempt.action, attempt.target) else {
         let error = ApiError::new(StatusCode::NOT_FOUND, "unknown_action", "That action does not exist.");
         return Err(record_refusal(app, attempt, error));
     };
@@ -521,6 +548,11 @@ fn validate(app: &App, attempt: &Attempt<'_>) -> Result<Validated, ApiError> {
         }
         Executor::DisplayPair => {
             if let Some(error) = app.store.with(displays::pairing_refusal)? {
+                return Err(record_refusal(app, attempt, error));
+            }
+        }
+        Executor::PluginActionConfirm => {
+            if let Some(error) = tap_refusal(app, attempt.target, &params)? {
                 return Err(record_refusal(app, attempt, error));
             }
         }
@@ -893,7 +925,7 @@ pub fn begin_step_up(app: &App, actor: &Actor, request: StepUpRequest) -> Result
         params: &prepared.params,
         step_up: "none",
     };
-    let Some(def) = catalog::find(&prepared.action) else {
+    let Some(def) = catalog::find_on(&app.registry.index(), &prepared.action, &prepared.target) else {
         return Err(unknown_prepared());
     };
     if prepared.session_ref != actor.session_ref {
@@ -946,7 +978,7 @@ pub async fn confirm(app: &App, actor: &Actor, request: ConfirmRequest) -> Resul
         params: &prepared.params,
         step_up: "none",
     };
-    let Some(def) = catalog::find(&prepared.action) else {
+    let Some(def) = catalog::find_on(&app.registry.index(), &prepared.action, &prepared.target) else {
         return Err(unknown_prepared());
     };
     if prepared.session_ref != actor.session_ref {
@@ -1484,7 +1516,8 @@ async fn run_action(
         | Executor::MachineApprove
         | Executor::MachineRemove
         | Executor::ProxmoxAddHost
-        | Executor::ProxmoxRemoveHost => run_local(app, actor, validated, channel, step_up, prepared_id),
+        | Executor::ProxmoxRemoveHost
+        | Executor::PluginActionConfirm => run_local(app, actor, validated, channel, step_up, prepared_id),
         Executor::PluginAdd | Executor::PluginReconfigure | Executor::PluginRemove => {
             run_plugin(app, actor, validated, channel, step_up, prepared_id).await
         }
@@ -1796,6 +1829,21 @@ fn run_local(
                 app.registry.remove_host(&validated.target);
                 Some(format!("Removed, with {machines} machine(s) listed on it."))
             }),
+        Executor::PluginActionConfirm => {
+            let action = validated.params.get("action").and_then(Value::as_str).unwrap_or_default();
+            let tap = validated.params.get("confirm").and_then(Value::as_str) == Some("tap");
+            app.store
+                .tx(|tx| sharing::set_tap(tx, &validated.target, action, tap, now, &actor.user_id))
+                .map_err(ApiError::from)
+                .map(|changed| {
+                    Some(match (tap, changed) {
+                        (true, true) => "It runs with a tap to confirm now.".to_string(),
+                        (true, false) => "It already ran with a tap to confirm.".to_string(),
+                        (false, true) => "It needs the passkey again.".to_string(),
+                        (false, false) => "It already needed the passkey.".to_string(),
+                    })
+                })
+        }
         Executor::PasskeyRevoke => app.store.tx(|tx| {
             if let Some(error) = passkeys::revocation_refusal(tx, &validated.target, &actor.credential_id)? {
                 return Err(error);
@@ -1826,7 +1874,13 @@ fn run_local(
     };
     let outcome = Outcome { phase, detail, steps: Vec::new(), rtt_ms: 0 };
     let mut view = finalize(app, &run_id, &outcome)?;
-    if matches!(def.executor, Executor::MachineApprove | Executor::MachineRemove | Executor::ProxmoxRemoveHost) {
+    if matches!(
+        def.executor,
+        Executor::MachineApprove
+            | Executor::MachineRemove
+            | Executor::ProxmoxRemoveHost
+            | Executor::PluginActionConfirm
+    ) {
         app.sync_directory()?;
     }
     // Their sessions ended with the passkey or the person: their streams end now.

@@ -25,6 +25,18 @@ this is that hub, rebuilt around plugins and made ready for any house.
   follow it alike. A level goes when the person is removed or the display revoked, and
   each change is audited as `device.sharing` with the person. Database version 9 adds
   the `person_sharing` table and nothing else. API 1.4.
+- **A plugin's own action with a tap, shared in full.** An action a plugin asks the
+  passkey for, and that the hub's floors would let run with a tap (not on a computer, a
+  host or a router), can be set to a tap to confirm on one integration: the critical
+  action `plugin.action_confirm` (`{"action": "pve-mode.switch", "confirm": "tap"}`, or
+  `"passkey"` to go back), on the integration's page under **Actions of its own**. A
+  person's own level can then be `full`: control, and the integration's own actions
+  that need no passkey. So the owner can let one wall display switch the Proxmox host's
+  mode, each time with prepare and a second tap, while every other display and every
+  other passkey action stays as it was. `full` is only given person by person, and only
+  for a device with such an action. The instance list shows each plugin action's
+  `confirm` and `can_tap`. Database version 10 adds `action_taps` and lets
+  `person_sharing` hold `full`. API 1.5.
 - **White lights.** `light.white` (`kelvin` 2200 to 6500, neutral 4000 when left out)
   puts a light that shows colour back to white: Hue uses its white mode (`ct`), or no
   saturation on a light with colour only, and WiZ its `temp`. It takes the same lights as
