@@ -725,7 +725,7 @@ fn apply(store: &Store, secrets: Arc<dyn SecretStore>, context: &Context<'_>) ->
         )?;
         router_rows = remove_router_rows(tx)?;
         if let Some(site) = context.site {
-            arranged = Some(site::apply_arrangements(tx, site)?);
+            arranged = Some(site::apply_arrangements(tx, site, context.now, context.actor)?);
         }
         let params = json!({
             "from": OLD_SERVICE,

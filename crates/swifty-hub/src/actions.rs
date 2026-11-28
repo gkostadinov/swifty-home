@@ -349,7 +349,21 @@ fn stored_scene(app: &App, def: &ActionDef, target: &str) -> Result<Option<scene
     Ok(app.store.with(|conn| scenes::get(conn, target))?)
 }
 
-fn plan_for(app: &App, def: &ActionDef, target: &str, params: &Value) -> Result<Vec<Step>, ApiError> {
+/// The steps of an action, as far as this person may have them run: a step on a
+/// device that is not shared with control is left out for anyone but the owner, and
+/// a plan with nothing left is refused as owner-only.
+fn plan_for(app: &App, role: Role, def: &ActionDef, target: &str, params: &Value) -> Result<Vec<Step>, ApiError> {
+    let planned = plan_all(app, def, target, params)?;
+    let any = !planned.is_empty();
+    let steps = policy::reachable_steps(&app.registry.index(), role, planned);
+    if any && steps.is_empty() {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "owner_only", "Only the owner can do this."));
+    }
+    Ok(steps)
+}
+
+/// Every step of an action, whoever asks.
+fn plan_all(app: &App, def: &ActionDef, target: &str, params: &Value) -> Result<Vec<Step>, ApiError> {
     let index = app.registry.index();
     if matches!(def.targets, Targets::Room) {
         return app.store.with(|conn| rooms::plan(conn, &index, def.id, target, params));
@@ -423,7 +437,7 @@ fn validate(app: &App, attempt: &Attempt<'_>) -> Result<Validated, ApiError> {
     }
     match def.executor {
         Executor::Device => {
-            let steps = match plan_for(app, def, attempt.target, &params) {
+            let steps = match plan_for(app, attempt.actor.role, def, attempt.target, &params) {
                 Ok(steps) => steps,
                 Err(error) => return Err(record_refusal(app, attempt, error)),
             };
@@ -1597,7 +1611,7 @@ async fn run_device(
     prepared_id: Option<&str>,
     request_id: Option<&str>,
 ) -> Result<RunView, ApiError> {
-    let steps = plan_for(app, validated.def, &validated.target, &validated.params)?;
+    let steps = plan_for(app, actor.role, validated.def, &validated.target, &validated.params)?;
     if let [step] = steps.as_slice() {
         if cannot_be_read_back(validated.def, step) {
             return run_press(app, actor, validated, channel, step_up, step.clone()).await;

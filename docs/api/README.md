@@ -61,7 +61,7 @@ a script, a dashboard. The web app the hub serves uses the same API and nothing 
 {
   "product": "Swifty Home",
   "version": "0.1.0",
-  "api": { "major": 1, "minor": 1 },
+  "api": { "major": 1, "minor": 2 },
   "plugin_api": 1,
   "live": true,
   "needs_owner": false,
@@ -99,7 +99,8 @@ session until the next passkey sign-in.
 A screen on the wall that can make plain HTTPS requests with its own headers, and
 nothing more (no cookies, no WebAuthn, no event stream), signs in with a long-lived
 bearer token instead. It acts as a family member of its own, sees and does what
-family may, and polls.
+family may (including what the owner shares, see [Sharing a device](#sharing-a-device)),
+and polls.
 
 **Pairing.** The owner runs the critical action `display.pair` (target `new`, an
 optional `name`), in the web app under **More → Passkeys → Wall displays**, or through
@@ -180,6 +181,42 @@ Content-Type: application/json
 **Revoking.** The owner lists the displays with `GET /api/v1/displays` and revokes
 one with `DELETE /api/v1/displays/{id}`: its token stops working at once. Revoking
 only takes access away, so it needs the owner's session and no passkey.
+
+## Sharing a device
+
+What family members and wall displays may see and use is set per device, by the
+owner. They share one setting: a display acts as a family member. Each device is:
+
+| Level | They see it and its state | They run its actions |
+| --- | --- | --- |
+| `hidden` | no: `403 owner_only`, as if it did not exist | no |
+| `see` | yes | no: `403 owner_only` |
+| `control` | yes | yes, except an action that needs a passkey step-up (tier 3) or one a plugin added, which stay the owner's. Tier 2 still needs its confirmation |
+
+Until the owner chooses, a device has its class's default: lights, bridges, speakers,
+TVs, feeders, litter boxes and cameras are `control`; sockets, air conditioners,
+printers, computers, hosts, routers, services, readings and anything else are `hidden`.
+The owner's `GET /devices` lists each device's `sharing` and `sharing_default`; for
+anyone else those fields are absent, and the list holds only what they may see.
+
+```http
+PUT /api/v1/devices/plug-bf0123456789abcdef/sharing
+Content-Type: application/json
+
+{ "sharing": "control" }
+```
+
+```json
+{ "target": "plug-bf0123456789abcdef", "sharing": "control", "sharing_default": "hidden", "chosen": true }
+```
+
+`null` (or the default level) goes back to the default and stores nothing. A change is
+audited as `device.sharing` and sent as a `devices` event; from then on `/devices`,
+`/state`, `/catalog` and every action route follow it. A house-wide action (a room,
+a scene, all lights) run by family leaves out a device that is not shared with
+`control`. Only the owner may change it: `403 owner_only` for family, and a display
+cannot reach the route at all. The site file carries it as `sharing` under
+`[[device]]`.
 
 ## Running an action: three flows
 

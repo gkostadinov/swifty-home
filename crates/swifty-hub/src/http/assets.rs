@@ -75,6 +75,7 @@ const APP_FILES: &[(&str, &str)] = app_files![
     "pages/passkeys.js",
     "pages/memory.js",
     "pages/people.js",
+    "pages/sharing.js",
     "pages/integrations.js",
     "pages/setup.js",
     "swifty/parser.js",

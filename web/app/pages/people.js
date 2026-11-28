@@ -4,7 +4,7 @@ import {USERS,INVITES,person,isOwner,loadUsers} from '../core/store.js';
 import {toast} from '../ui/toast.js';
 import {A} from '../core/catalog.js';
 import {armGuard} from '../core/guards.js';
-import {SHEET,openSheet,fmtDay,fmtWhen} from '../ui/sheets.js';
+import {SHEET,openSheet,fmtDay,fmtWhen,row} from '../ui/sheets.js';
 import {copyText} from '../console/rfb.js';
 
 const peopleSheets={
@@ -15,7 +15,8 @@ const peopleSheets={
       <h3 class="roomhead" style="font-size:17px">Invite someone</h3>
       <input class="field" id="pp-name" placeholder="A name to know them by" aria-label="Their name" maxlength="64" autocomplete="off">
       <div class="acts" id="pp-acts"><button class="btn primary" id="pp-invite">${ICON('plus')}Invite</button></div><div id="pp-out"></div>
-      <p class="p2">An invitation works once, for a day. They get lights, music, the TV, the pets and the camera.</p>`;
+      <p class="p2">An invitation works once, for a day. They get what you share: lights, music, the TV, the pets and the camera, until you choose otherwise.</p>
+      ${owner?`<div class="rows">${row('wall','Sharing','What family and wall displays can see and use',null,'data-open="sharing"')}</div>`:''}`;
     const again=()=>{if(SHEET.type==='people')openSheet('people',null,{replace:true,focus:'keep'})};
     return {title:'People',html,mount(root){if(!owner)return;
       loadUsers().then(()=>{if(USERS.length!==$$('[data-rmuser]',root).length+1||INVITES.length!==$$('[data-cancelinv]',root).length)again()}).catch(()=>{});

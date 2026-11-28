@@ -22,6 +22,7 @@ use crate::config::IpNetwork;
 use crate::error::ApiError;
 use crate::runtime::index::assign_target;
 use crate::runtime::{InstanceSpec, Origin, StoredDevice};
+use crate::sharing::Sharing;
 use crate::store::BRIDGE_ADDRESS;
 
 /// The id a host plugin gives the host it was configured with, in a machine's `host`.
@@ -114,39 +115,48 @@ fn class_text(class: DeviceClass) -> String {
 /// person gave it, or the stored one. A machine is shown with its number, as
 /// `"<name> · VM <id>"`, unless a person named it.
 pub fn stored_devices(conn: &Connection) -> rusqlite::Result<Vec<StoredDevice>> {
-    let mut statement = conn.prepare(
+    // A database an earlier version left, opened only to inspect it, has no sharing
+    // yet: every device has its class's default there.
+    let shared: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'device_sharing')",
+        [],
+        |row| row.get(0),
+    )?;
+    let (level, join) =
+        if shared { ("s.level", "LEFT JOIN device_sharing s ON s.target = d.target") } else { ("NULL", "") };
+    let mut statement = conn.prepare(&format!(
         "SELECT d.target, d.instance_id, d.local_id, d.class,
                 COALESCE(n.name, CASE WHEN d.class = 'vm' AND json_type(d.attrs, '$.vmid') = 'integer'
                                       THEN d.name || ' · VM ' || json_extract(d.attrs, '$.vmid')
                                       ELSE d.name END),
-                d.attrs, d.origin, d.status
-         FROM devices d LEFT JOIN device_names n ON n.target = d.target
-         ORDER BY d.target",
-    )?;
+                d.attrs, d.origin, d.status, {level}
+         FROM devices d LEFT JOIN device_names n ON n.target = d.target {join}
+         ORDER BY d.target"
+    ))?;
     let rows = statement.query_map([], |row| {
         let attrs: String = row.get(5)?;
         let origin: String = row.get(6)?;
         let status: String = row.get(7)?;
+        let sharing: Option<String> = row.get(8)?;
         Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
+            (row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?),
             row.get::<_, String>(3)?,
             row.get::<_, String>(4)?,
             serde_json::from_str::<Value>(&attrs).map_err(conversion)?,
-            origin,
-            status,
+            (origin, status, sharing),
         ))
     })?;
     let mut out = Vec::new();
     for row in rows {
-        let (target, instance, local_id, class, name, attrs, origin, status) = row?;
+        let ((target, instance, local_id), class, name, attrs, (origin, status, sharing)) = row?;
         let Some(class) = class_of(&class) else {
             tracing::warn!(device = %target, %class, "a stored device has a class this build does not know");
             continue;
         };
         let origin = if origin == "config" { Origin::Config } else { Origin::Adopted };
-        out.push(StoredDevice { target, instance, local_id, class, name, attrs, origin, pending: status == "pending" });
+        let sharing = sharing.as_deref().and_then(Sharing::parse);
+        let pending = status == "pending";
+        out.push(StoredDevice { target, instance, local_id, class, name, attrs, origin, pending, sharing });
     }
     Ok(out)
 }
@@ -547,6 +557,13 @@ pub fn add_light(conn: &Connection, now: i64, mac: &str, name: &str, by: &str) -
 }
 
 // ----- device names
+
+/// The class of the stored device with this target, if there is one this build knows.
+pub fn device_class(conn: &Connection, target: &str) -> rusqlite::Result<Option<DeviceClass>> {
+    let class: Option<String> =
+        conn.query_row("SELECT class FROM devices WHERE target = ?1", params![target], |row| row.get(0)).optional()?;
+    Ok(class.as_deref().and_then(class_of))
+}
 
 pub fn set_device_name(conn: &Connection, target: &str, name: &str) -> rusqlite::Result<()> {
     conn.execute(

@@ -281,6 +281,7 @@ pub(crate) mod tests {
             capabilities,
             audience: class.default_audience(),
             pending: false,
+            shared: None,
         }
     }
 

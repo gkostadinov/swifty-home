@@ -56,6 +56,8 @@ pub struct StoredDevice {
     pub origin: Origin,
     /// Waiting for the owner's approval.
     pub pending: bool,
+    /// How far the owner shares it with everyone else, when the owner chose.
+    pub sharing: Option<crate::sharing::Sharing>,
 }
 
 impl StoredDevice {

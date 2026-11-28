@@ -40,6 +40,7 @@ pub mod scenes;
 pub mod secrets;
 pub mod sessions;
 pub mod setup;
+pub mod sharing;
 pub mod store;
 pub mod users;
 pub mod voice;

@@ -42,6 +42,7 @@ fn stored(target: &str, instance: &str, local_id: &str, class: DeviceClass) -> S
         attrs: json!({}),
         origin: Origin::Config,
         pending: false,
+        sharing: None,
     }
 }
 

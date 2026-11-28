@@ -241,7 +241,7 @@ async fn the_committed_document_is_the_one_the_router_makes_and_the_hub_serves()
     assert_eq!(&served.body, document());
     assert_eq!(served.headers["x-swifty-api"], "1");
     assert_eq!(document()["openapi"], "3.1.0");
-    assert_eq!(document()["info"]["version"], "1.1");
+    assert_eq!(document()["info"]["version"], "1.2");
 }
 
 // ----- responses against their schemas
@@ -407,7 +407,7 @@ fn the_schema_check_catches_drift() {
     };
     let meta = json!({ "$ref": "#/components/schemas/Meta" });
     let good = json!({
-        "product": "Swifty Home", "version": "0.1.0", "api": { "major": 1, "minor": 1 }, "plugin_api": 1,
+        "product": "Swifty Home", "version": "0.1.0", "api": { "major": 1, "minor": 2 }, "plugin_api": 1,
         "live": false, "needs_owner": true, "auth": ["passkey", "display"], "events": ["sse"],
     });
     assert_eq!(errors_for(meta.clone(), good.clone()), Vec::<String>::new());

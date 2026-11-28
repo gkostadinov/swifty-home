@@ -1,8 +1,8 @@
 //! The SQLite store for people, credentials, sessions, in-progress ceremonies,
 //! prepared actions, action runs, the audit log, rooms, plugin instances and their
 //! devices, scenes, notes, stored telemetry samples, the electricity tariff with the
-//! energy cost ledger, what Swifty remembers and has learned, and the paired wall
-//! displays.
+//! energy cost ledger, what Swifty remembers and has learned, the paired wall
+//! displays, and what the owner shares of each device.
 //!
 //! The CLI writes the same file while the hub runs. Every write that spans
 //! statements therefore runs in [`Store::tx`], which takes the write lock when it
@@ -20,7 +20,7 @@ use swifty_plugin_api::{Capability, DeviceClass, DeviceDecl, MIN_LIGHT_DIMMING};
 use crate::clock::{Clock, SystemClock};
 
 /// The version [`Store::open`] brings every database to.
-pub const SCHEMA_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: i64 = 7;
 /// The audit log has had its present shape since version 2, so a database from
 /// then on can be inspected, including one that has not been upgraded yet.
 const OLDEST_INSPECTABLE: i64 = 2;
@@ -622,6 +622,21 @@ CREATE TABLE display_pairings (
 );
 "#;
 
+/// What the owner shares of each device with everyone else in the house. Version 7
+/// only adds this table: a device without a row keeps its class's default, so an
+/// install at version 6 behaves exactly as before. See `sharing.rs`.
+const MIGRATE_V7: &str = r#"
+-- How far a device is shared with family members and wall displays: hidden, seen
+-- only, or controlled. Kept by target, like names and notes. Only a level that
+-- differs from the device class's default is stored.
+CREATE TABLE device_sharing (
+    target TEXT PRIMARY KEY,
+    level  TEXT NOT NULL CHECK (level IN ('hidden', 'see', 'control')),
+    set_at INTEGER NOT NULL,
+    set_by TEXT NOT NULL
+);
+"#;
+
 /// Runs every migration after `from` up to `to`, in the transaction given.
 fn upgrade(tx: &Connection, from: i64, to: i64) -> rusqlite::Result<()> {
     if from >= to {
@@ -647,6 +662,9 @@ fn upgrade(tx: &Connection, from: i64, to: i64) -> rusqlite::Result<()> {
     }
     if from < 6 && to >= 6 {
         tx.execute_batch(MIGRATE_V6)?;
+    }
+    if from < 7 && to >= 7 {
+        tx.execute_batch(MIGRATE_V7)?;
     }
     tx.execute_batch(&format!("PRAGMA user_version = {to};"))
 }
@@ -950,6 +968,8 @@ mod tests {
     const ADDED_BY_V5: [&str; 2] = ["energy_tariff", "energy_ledger"];
     /// And what version 6 adds after that.
     const ADDED_BY_V6: [&str; 2] = ["displays", "display_pairings"];
+    /// And version 7.
+    const ADDED_BY_V7: [&str; 1] = ["device_sharing"];
 
     fn audit_key(dir: &Path) -> AuditKey {
         let path = dir.join("audit.key");
@@ -1193,6 +1213,7 @@ INSERT INTO swifty_misses (at, user_id, phrase, outcome) VALUES (9, 'u-owner', '
                         !ADDED.contains(&name.as_str())
                             && !ADDED_BY_V5.contains(&name.as_str())
                             && !ADDED_BY_V6.contains(&name.as_str())
+                            && !ADDED_BY_V7.contains(&name.as_str())
                     })
                     .collect();
                 assert_eq!(now, kept, "only the device store's tables were added and removed");
@@ -1201,6 +1222,9 @@ INSERT INTO swifty_misses (at, user_id, phrase, outcome) VALUES (9, 'u-owner', '
                 }
                 for table in ADDED_BY_V6 {
                     assert!(tables.contains_key(table), "{table} comes with version 6");
+                }
+                for table in ADDED_BY_V7 {
+                    assert!(tables.contains_key(table), "{table} comes with version 7");
                 }
 
                 // A phrase learned under an old id now reads the new one, and nothing
@@ -1478,7 +1502,9 @@ INSERT INTO swifty_misses (at, user_id, phrase, outcome) VALUES (9, 'u-owner', '
         };
         assert!(!before.iter().any(|name| name.starts_with("display")));
 
-        let store = Store::open(&path).unwrap();
+        // Only as far as version 6: version 7 adds a table of its own.
+        create_version(&path, 6).unwrap();
+        let store = Store { conn: Mutex::new(Connection::open(&path).unwrap()) };
         store
             .with(|conn| -> rusqlite::Result<()> {
                 assert_eq!(user_version(conn)?, 6);
@@ -1493,6 +1519,47 @@ INSERT INTO swifty_misses (at, user_id, phrase, outcome) VALUES (9, 'u-owner', '
                     let rows: i64 = conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0))?;
                     assert_eq!(rows, 0, "{table} starts empty: nothing is paired");
                 }
+                Ok(())
+            })
+            .unwrap();
+        drop(store);
+        Store::open(&path).unwrap();
+    }
+
+    #[test]
+    fn version_seven_only_adds_the_device_sharing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v6.db");
+        create_version(&path, 6).unwrap();
+        let before = {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "INSERT INTO meta (key, value) VALUES ('owner_id', 'owner-handle');
+                 INSERT INTO device_names (target, name) VALUES ('tv', 'Lounge TV');",
+            )
+            .unwrap();
+            table_names(&conn).unwrap()
+        };
+        assert!(!before.iter().any(|name| name == "device_sharing"));
+
+        let store = Store::open(&path).unwrap();
+        store
+            .with(|conn| -> rusqlite::Result<()> {
+                assert_eq!(user_version(conn)?, 7);
+                let after = table_names(conn)?;
+                let added: Vec<&String> = after.iter().filter(|name| !before.contains(name)).collect();
+                assert_eq!(added, ADDED_BY_V7, "nothing else is added");
+                assert!(before.iter().all(|name| after.contains(name)), "and nothing is dropped");
+                let name: String =
+                    conn.query_row("SELECT name FROM device_names WHERE target = 'tv'", [], |row| row.get(0))?;
+                assert_eq!(name, "Lounge TV");
+                let rows: i64 = conn.query_row("SELECT COUNT(*) FROM device_sharing", [], |row| row.get(0))?;
+                assert_eq!(rows, 0, "nothing is shared beyond the defaults");
+                let odd = conn.execute(
+                    "INSERT INTO device_sharing (target, level, set_at, set_by) VALUES ('tv', 'everyone', 0, 'x')",
+                    [],
+                );
+                assert!(odd.is_err(), "only the three levels are stored");
                 Ok(())
             })
             .unwrap();

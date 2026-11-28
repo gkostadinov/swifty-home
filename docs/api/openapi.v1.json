@@ -1221,7 +1221,7 @@
         "properties": {
           "audience": {
             "$ref": "#/components/schemas/Audience",
-            "description": "Who may see it."
+            "description": "Who may see it: `family` when it is shared with family members and wall\ndisplays at all, else `owner`."
           },
           "capabilities": {
             "description": "What it can do: which controls to draw, and the ranges it takes.",
@@ -1253,6 +1253,28 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "sharing": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Sharing",
+                "description": "How far it is shared with family members and wall displays. Listed for the\nowner only; `PUT /devices/{target}/sharing` changes it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sharing_default": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Sharing",
+                "description": "What its class shares by default, which `sharing` goes back to. For the\nowner only."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "target": {
@@ -5635,6 +5657,59 @@
           }
         ]
       },
+      "Shared": {
+        "description": "How far a device is shared now.",
+        "properties": {
+          "chosen": {
+            "description": "Whether the owner chose a level other than the default.",
+            "type": "boolean"
+          },
+          "sharing": {
+            "$ref": "#/components/schemas/Sharing",
+            "description": "How far family members and wall displays may use it now."
+          },
+          "sharing_default": {
+            "$ref": "#/components/schemas/Sharing",
+            "description": "What its class shares by default: lights, music, TV, pets and the camera are\ncontrolled, everything else hidden."
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "sharing",
+          "sharing_default",
+          "chosen"
+        ],
+        "type": "object"
+      },
+      "Sharing": {
+        "description": "How far a device is shared with everyone who is not the owner: family members\nand wall displays.",
+        "enum": [
+          "hidden",
+          "see",
+          "control"
+        ],
+        "type": "string"
+      },
+      "SharingBody": {
+        "additionalProperties": false,
+        "description": "How far to share a device. `null` (or leaving it out) goes back to its class's\ndefault.",
+        "properties": {
+          "sharing": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Sharing"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
       "SignInStarted": {
         "description": "A sign-in ceremony: hand `options` to `navigator.credentials.get`, then send the\nassertion with `ceremony_id`.",
         "properties": {
@@ -6546,7 +6621,7 @@
       "name": "Apache-2.0"
     },
     "title": "Swifty Home API",
-    "version": "1.1"
+    "version": "1.2"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -8063,6 +8138,72 @@
           }
         ],
         "summary": "Replaces a device's notes.",
+        "tags": [
+          "devices"
+        ]
+      }
+    },
+    "/api/v1/devices/{target}/sharing": {
+      "put": {
+        "description": "`hidden`: they neither see nor use it. `see`: they see it and its state, and run\nnothing on it. `control`: they also run its actions, except one that needs a\npasskey step-up (which a display never runs) and one a plugin added; a tier 2\naction still needs its confirmation. Audited as `device.sharing`.",
+        "operationId": "sharing_set",
+        "parameters": [
+          {
+            "description": "The device's target.",
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SharingBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Shared"
+                }
+              }
+            },
+            "headers": {
+              "X-Swifty-Api": {
+                "$ref": "#/components/headers/X-Swifty-Api"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NotSignedIn"
+          },
+          "403": {
+            "$ref": "#/components/responses/OwnerOnlyOrWrongOrigin"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidBody"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "session": [
+              "owner"
+            ]
+          }
+        ],
+        "summary": "Shares a device with family members and wall displays, or stops sharing it.",
         "tags": [
           "devices"
         ]

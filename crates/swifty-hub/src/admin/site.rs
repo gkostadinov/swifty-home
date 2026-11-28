@@ -1,6 +1,7 @@
 //! The site file: what describes one house, in a
 //! form a private repository can keep. Plugin instances and their config, the names
-//! and notes people gave devices, and the house scenes. It never holds a secret:
+//! and notes people gave devices, what the owner shares of each device, and the
+//! house scenes. It never holds a secret:
 //! credentials live in the secret store only.
 //!
 //! ```toml
@@ -17,6 +18,10 @@
 //! target = "vm101"
 //! name = "Storage"
 //! notes = ["The shared folders go offline while this is down."]
+//!
+//! [[device]]
+//! target = "plug1"
+//! sharing = "control"
 //!
 //! [[scene]]
 //! id = "evening"
@@ -53,6 +58,7 @@ use crate::config::Config;
 use crate::runtime::{contained, Origin, Registry};
 use crate::scenes::{self, Scene, SceneOverride};
 use crate::secrets::is_instance_id;
+use crate::sharing::{self, Sharing};
 use crate::store::Store;
 use crate::{inventory, notes};
 
@@ -160,7 +166,8 @@ fn empty_object() -> Value {
     Value::Object(Map::new())
 }
 
-/// `[[device]]`: the name and notes people gave a device, by its target.
+/// `[[device]]`: the name and notes people gave a device, and how far the owner
+/// shares it, by its target.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SiteDevice {
@@ -171,6 +178,10 @@ pub struct SiteDevice {
     /// removes them.
     #[serde(default)]
     pub notes: Option<Vec<String>>,
+    /// How far family members and wall displays may use it: `hidden`, `see` or
+    /// `control`. Left out keeps what the hub has.
+    #[serde(default)]
+    pub sharing: Option<Sharing>,
 }
 
 /// `[[scene]]`: a house scene, or the keys of one that differ.
@@ -356,7 +367,8 @@ pub fn overlay(base: &Value, top: &Value) -> Value {
 // ----- export
 
 /// Everything this hub would write into a site file: every instance with its config,
-/// every name and note people gave a device, and every scene. Never a credential.
+/// every name and note people gave a device, every level of sharing the owner chose,
+/// and every scene. Never a credential.
 pub fn export(conn: &Connection) -> rusqlite::Result<SiteFile> {
     let instances = inventory::instance_specs(conn)?
         .into_iter()
@@ -373,12 +385,15 @@ pub fn export(conn: &Connection) -> rusqlite::Result<SiteFile> {
         let names = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
         for row in names {
             let (target, name) = row?;
-            devices.insert(target.clone(), SiteDevice { target, name: Some(name), notes: None });
+            devices.insert(target.clone(), SiteDevice { target, name: Some(name), notes: None, sharing: None });
         }
     }
+    let blank = |target: String| SiteDevice { target, name: None, notes: None, sharing: None };
     for (target, lines) in notes::all(conn)? {
-        devices.entry(target.clone()).or_insert_with(|| SiteDevice { target, name: None, notes: None }).notes =
-            Some(lines);
+        devices.entry(target.clone()).or_insert_with(|| blank(target)).notes = Some(lines);
+    }
+    for (target, level) in sharing::all(conn)? {
+        devices.entry(target.clone()).or_insert_with(|| blank(target)).sharing = Some(level);
     }
     let scenes = scenes::all(conn)?
         .into_iter()
@@ -477,7 +492,7 @@ impl SiteFile {
     pub fn to_toml(&self) -> Result<String, SiteError> {
         let text = |text: &str| toml::Value::String(text.to_string());
         let mut out = String::from(
-            "# Swifty Home site file: this house's integrations, device names and notes, and scenes.\n\
+            "# Swifty Home site file: this house's integrations, device names, notes and sharing, and scenes.\n\
              # Written by `swifty config export`, applied with `swifty config import`. It holds no credential.\n\n",
         );
         out.push_str(&format!("site_version = {}\n", self.site_version));
@@ -502,6 +517,9 @@ impl SiteFile {
             }
             if let Some(lines) = &device.notes {
                 assignment(&mut out, "notes", &toml::Value::Array(lines.iter().map(|line| text(line)).collect()));
+            }
+            if let Some(level) = device.sharing {
+                assignment(&mut out, "sharing", &text(level.name()));
             }
         }
         for scene in &self.scenes {
@@ -551,6 +569,8 @@ pub struct Arranged {
     pub names: Vec<String>,
     /// Targets whose notes were set or removed.
     pub notes: Vec<String>,
+    /// Targets whose sharing was set.
+    pub sharing: Vec<String>,
     /// Scenes that changed or were added.
     pub scenes: Vec<String>,
     /// Targets named that this hub has no device for yet. Their names and notes are
@@ -558,9 +578,9 @@ pub struct Arranged {
     pub unknown_targets: Vec<String>,
 }
 
-/// Stores the names and notes of `[[device]]` and the keys of `[[scene]]`. A scene
-/// this hub does not have yet needs a name, a position, a level and a hue.
-pub fn apply_arrangements(conn: &Connection, site: &SiteFile) -> Result<Arranged, SiteError> {
+/// Stores the names, notes and sharing of `[[device]]` and the keys of `[[scene]]`. A
+/// scene this hub does not have yet needs a name, a position, a level and a hue.
+pub fn apply_arrangements(conn: &Connection, site: &SiteFile, now: i64, by: &str) -> Result<Arranged, SiteError> {
     let mut done = Arranged::default();
     for device in &site.devices {
         if !inventory::device_exists(conn, &device.target)? {
@@ -573,6 +593,13 @@ pub fn apply_arrangements(conn: &Connection, site: &SiteFile) -> Result<Arranged
         if let Some(lines) = &device.notes {
             notes::set(conn, &device.target, lines)?;
             done.notes.push(device.target.clone());
+        }
+        if let Some(level) = device.sharing {
+            // Only what differs from the class's default is kept, as the app does. A
+            // target with no device yet keeps the level as it is given.
+            let default = inventory::device_class(conn, &device.target)?.map(Sharing::default_for);
+            sharing::set(conn, &device.target, Some(level), default, now, by)?;
+            done.sharing.push(device.target.clone());
         }
     }
     for wanted in &site.scenes {
@@ -714,7 +741,7 @@ pub fn cli_event(action: &str, target: &str, params: Value, actor: &str, now: i6
 
 /// How to import.
 pub struct ImportOptions<'a> {
-    /// Also remove the instances, names and notes the file does not list.
+    /// Also remove the instances, names, notes and sharing the file does not list.
     pub prune: bool,
     /// Who runs it, for the audit row: the Unix user name.
     pub actor: &'a str,
@@ -735,6 +762,8 @@ pub struct ImportReport {
     pub arranged: Arranged,
     pub pruned_names: Vec<String>,
     pub pruned_notes: Vec<String>,
+    /// Devices that went back to their class's default sharing.
+    pub pruned_sharing: Vec<String>,
     /// Devices the new configs named, by target.
     pub devices_added: Vec<String>,
     /// Where `swifty.toml` differs from what `[hub]` pins. Import does not change it.
@@ -764,7 +793,7 @@ pub fn hub_differences(site: &SiteFile, config: Option<&Config>) -> Vec<String> 
 }
 
 /// Applies a site file: its instances (checked by their plugins first), then names,
-/// notes and scenes, and with `prune` removes what it does not list. One transaction
+/// notes, sharing and scenes, and with `prune` removes what it does not list. One transaction
 /// and one audit row; the running hub reloads when it sees `instances_rev` move.
 /// Credentials are never touched, except that a pruned instance's are removed.
 pub fn import(
@@ -817,13 +846,18 @@ pub fn import(
             }
         }
         report.devices_added = store_declared_devices(tx, registry, options.now)?;
-        report.arranged = apply_arrangements(tx, site)?;
+        report.arranged = apply_arrangements(tx, site, options.now, options.actor)?;
         if options.prune {
             let listed = |target: &str, name: bool| {
                 site.devices
                     .iter()
                     .any(|d| d.target == target && if name { d.name.is_some() } else { d.notes.is_some() })
             };
+            let shared = |target: &str| site.devices.iter().any(|d| d.target == target && d.sharing.is_some());
+            for target in sharing::all(tx)?.into_keys().filter(|target| !shared(target)) {
+                sharing::remove(tx, &target)?;
+                report.pruned_sharing.push(target);
+            }
             let names: Vec<String> = {
                 let mut statement = tx.prepare("SELECT target FROM device_names ORDER BY target")?;
                 let rows = statement.query_map([], |row| row.get(0))?;
@@ -845,6 +879,7 @@ pub fn import(
             "removed": report.removed,
             "names": report.arranged.names.len() + report.pruned_names.len(),
             "notes": report.arranged.notes.len() + report.pruned_notes.len(),
+            "sharing": report.arranged.sharing.len() + report.pruned_sharing.len(),
             "scenes": report.arranged.scenes,
             "prune": options.prune,
         });
@@ -957,6 +992,47 @@ overrides = [{ target = "bulb3", percent = 0, hue = 0 }]
         site.instances[0].config.as_object_mut().unwrap().remove("nothing");
         assert_eq!(back, site, "{text}");
         assert!(!text.contains("[hub"), "{text}");
+    }
+
+    #[test]
+    fn sharing_goes_out_with_an_export_and_comes_back_with_an_import() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("home.db")).unwrap();
+        store
+            .with(|conn| -> Result<(), SiteError> {
+                conn.execute_batch(
+                    "INSERT INTO plugin_instances (id, plugin, config, config_version, enabled, created_at, created_by, updated_at)
+                         VALUES ('tuya', 'tuya', '{}', 1, 1, 0, 'test', 0);
+                     INSERT INTO devices (target, instance_id, local_id, class, name, origin, status, first_seen)
+                         VALUES ('plug1', 'tuya', 'plug1', 'plug', 'Kettle', 'config', 'active', 0),
+                                ('plug2', 'tuya', 'plug2', 'plug', 'Heater', 'config', 'active', 0);",
+                )?;
+                sharing::set(conn, "plug1", Some(Sharing::Control), Some(Sharing::Hidden), 1, "owner")?;
+                let text = export(conn)?.to_toml()?;
+                assert!(text.contains("[[device]]\ntarget = \"plug1\"\nsharing = \"control\""), "{text}");
+                let back = SiteFile::parse(&text)?;
+                assert_eq!(back.devices[0].sharing, Some(Sharing::Control));
+
+                // Applied: what the file says, only where it differs from the class's default.
+                let mut site = back.clone();
+                let device = |target: &str, level| SiteDevice {
+                    target: target.to_string(),
+                    name: None,
+                    notes: None,
+                    sharing: Some(level),
+                };
+                site.devices = vec![device("plug1", Sharing::See), device("plug2", Sharing::Hidden), device("later", Sharing::Control)];
+                let done = apply_arrangements(conn, &site, 5, "tester")?;
+                assert_eq!(done.sharing, ["plug1", "plug2", "later"]);
+                let stored = sharing::all(conn)?;
+                assert_eq!(stored.get("plug1"), Some(&Sharing::See));
+                assert_eq!(stored.get("plug2"), None, "hidden is a socket's default, so nothing is kept");
+                assert_eq!(stored.get("later"), Some(&Sharing::Control), "kept for when the device appears");
+                Ok(())
+            })
+            .unwrap();
+        let error = SiteFile::parse("site_version = 1\n[[device]]\ntarget = \"tv\"\nsharing = \"everyone\"\n");
+        assert!(error.is_err());
     }
 
     #[test]

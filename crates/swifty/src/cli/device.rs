@@ -7,13 +7,15 @@ use std::process::ExitCode;
 use clap::Subcommand;
 use serde_json::{json, Value};
 use swifty_hub::runtime::Availability;
+use swifty_hub::sharing::Sharing;
 
 use super::plugin::{open_hub, Loaded};
 use super::CliError;
 
 #[derive(Debug, Subcommand)]
 pub enum DeviceCommand {
-    /// List the devices: target, name, class, integration and status.
+    /// List the devices: target, name, class, integration, how far family members
+    /// and wall displays may use each, and status.
     List {
         /// Print JSON instead of text: what `GET /api/v1/devices` answers, with the
         /// devices that wait for approval as well.
@@ -50,6 +52,8 @@ pub fn devices_document(loaded: &Loaded) -> Value {
                 "enabled": enabled,
                 "reason": reason,
                 "pending": device.pending,
+                "sharing": device.sharing(),
+                "sharing_default": Sharing::default_for(device.class),
             })
         })
         .collect();
@@ -79,6 +83,7 @@ fn list(config_path: &Path, json: bool) -> Result<ExitCode, CliError> {
         "NAME".to_string(),
         "CLASS".to_string(),
         "INTEGRATION".to_string(),
+        "SHARED".to_string(),
         "STATUS".to_string(),
     ]];
     for device in &devices {
@@ -94,6 +99,7 @@ fn list(config_path: &Path, json: bool) -> Result<ExitCode, CliError> {
             text(&device["name"]),
             text(&device["class"]),
             text(&device["instance"]),
+            text(&device["sharing"]),
             status,
         ]);
     }

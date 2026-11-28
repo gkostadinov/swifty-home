@@ -33,6 +33,7 @@ pub mod plugins;
 pub mod rooms;
 pub mod scenes;
 pub mod setup;
+pub mod sharing;
 pub mod voice;
 
 use std::sync::Arc;
@@ -59,7 +60,7 @@ pub const API_PREFIX: &str = "/api/v1";
 /// The API's version. Within a major version nothing is removed or renamed; the
 /// minor version moves when something is added.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 1;
+pub const API_MINOR: u32 = 2;
 /// The header every response carries, with [`API_MAJOR`] as its value.
 pub const API_HEADER: &str = "x-swifty-api";
 
@@ -111,6 +112,7 @@ fn api_routes() -> OpenApiRouter<RouterState> {
         .merge(setup::routes())
         .merge(scenes::routes())
         .merge(notes::routes())
+        .merge(sharing::routes())
         .merge(events::routes())
         .merge(openapi::routes())
         .merge(voice::routes())

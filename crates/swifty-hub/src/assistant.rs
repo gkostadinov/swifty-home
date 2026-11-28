@@ -655,7 +655,7 @@ fn acts_at_once(resolution: &Resolution) -> bool {
 fn action_lines(index: &DeviceIndex, role: Role) -> String {
     ACTIONS
         .iter()
-        .filter(|(action, _)| policy::may_run(index, role, action, "-"))
+        .filter(|(action, _)| policy::may_run_somewhere(index, role, action))
         .map(|(action, shape)| format!("{action} {shape}"))
         .collect::<Vec<_>>()
         .join("\n")
@@ -1193,6 +1193,24 @@ mod tests {
         assert!(action_lines(Role::Owner).contains("ac.temperature"));
         assert!(!action_lines(Role::Family).contains("ac.temperature"));
         assert!(action_lines(Role::Family).contains("room.power"));
+    }
+
+    #[test]
+    fn family_is_offered_what_the_owner_shares() {
+        use crate::runtime::index::{legacy, with_sharing, DeviceEntry};
+        use crate::sharing::Sharing;
+        let entries: Vec<DeviceEntry> = [("bulb1", "wiz"), ("plug-a", "tuya"), ("ac-a", "toshiba")]
+            .iter()
+            .map(|(target, instance)| DeviceEntry { target: target.to_string(), name: target.to_string(), instance })
+            .collect();
+        let index = with_sharing(&legacy(&entries, &[]), &[("plug-a", Sharing::Control), ("ac-a", Sharing::See)]);
+        let family = action_lines(&index, Role::Family);
+        assert!(family.contains("plug.power"), "{family}");
+        assert!(!family.contains("ac.temperature"), "seen only: offered nothing to run");
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::open(&dir.path().join("home.db")).unwrap();
+        let lists = store.with(|conn| home_lists(conn, &index, Role::Family)).unwrap();
+        assert!(lists.contains("Sockets: plug-a = plug-a"), "{lists}");
     }
 
     #[test]

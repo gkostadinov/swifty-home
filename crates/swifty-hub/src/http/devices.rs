@@ -34,8 +34,9 @@ use crate::app::App;
 use crate::catalog::validate_label;
 use crate::error::ApiError;
 use crate::inventory::{self, Light};
-use crate::policy;
+use crate::policy::{self, Role};
 use crate::runtime::{Availability, StoredDevice};
+use crate::sharing::Sharing;
 
 /// The plugin whose bridge `POST /api/v1/lights/hue/pair` pairs, and the slot its key goes in.
 const HUE_PLUGIN: &str = "hue";
@@ -104,12 +105,21 @@ pub struct Device {
     pub plugin: &'static str,
     /// The instance of that plugin it belongs to.
     pub instance: String,
-    /// Who may see it.
+    /// Who may see it: `family` when it is shared with family members and wall
+    /// displays at all, else `owner`.
     pub audience: Audience,
     /// Whether it can be used now.
     pub enabled: bool,
     /// Why not, when it cannot.
     pub reason: Option<String>,
+    /// How far it is shared with family members and wall displays. Listed for the
+    /// owner only; `PUT /devices/{target}/sharing` changes it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sharing: Option<Sharing>,
+    /// What its class shares by default, which `sharing` goes back to. For the
+    /// owner only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sharing_default: Option<Sharing>,
 }
 
 /// Every active device this person may see, in target order, with what the index
@@ -132,6 +142,7 @@ async fn devices_list(State(app): State<App>, Authed(session): Authed) -> Result
                 Availability::Disabled(reason) => (false, Some(reason)),
                 Availability::Enabled => (true, None),
             };
+            let owner = role == Role::Owner;
             Device {
                 target: device.target.clone(),
                 name: device.name.clone(),
@@ -142,6 +153,8 @@ async fn devices_list(State(app): State<App>, Authed(session): Authed) -> Result
                 audience: device.audience,
                 enabled,
                 reason,
+                sharing: owner.then(|| device.sharing()),
+                sharing_default: owner.then(|| Sharing::default_for(device.class)),
             }
         })
         .collect();

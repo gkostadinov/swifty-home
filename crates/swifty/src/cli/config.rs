@@ -208,10 +208,12 @@ fn print_import(path: &Path, database: &Path, report: &ImportReport) {
     println!("  new devices:            {}", list(&report.devices_added));
     println!("  names set:              {}", list(&report.arranged.names));
     println!("  notes set:              {}", list(&report.arranged.notes));
+    println!("  sharing set:            {}", list(&report.arranged.sharing));
     println!("  scenes changed:         {}", list(&report.arranged.scenes));
-    if !report.pruned_names.is_empty() || !report.pruned_notes.is_empty() {
+    if !report.pruned_names.is_empty() || !report.pruned_notes.is_empty() || !report.pruned_sharing.is_empty() {
         println!("  names removed:          {}", list(&report.pruned_names));
         println!("  notes removed:          {}", list(&report.pruned_notes));
+        println!("  sharing back to default: {}", list(&report.pruned_sharing));
     }
     if !report.arranged.unknown_targets.is_empty() {
         println!(

@@ -1,5 +1,5 @@
 import {$,$$,esc,ICON} from '../core/util.js';
-import {DEVINFO,LAST,NOTES,TGT,isNode,classOf,nameOf,byTarget,isOwner,NR,stateOf,reasonOf,usable,keyOfTarget,loadNotes,saveNotes} from '../core/store.js';
+import {DEVINFO,LAST,NOTES,TGT,isNode,classOf,nameOf,byTarget,isOwner,NR,stateOf,reasonOf,usable,keyOfTarget,loadNotes,saveNotes,SHARE_LEVELS,saveSharing} from '../core/store.js';
 import {toast} from '../ui/toast.js';
 import {row,roomOf} from '../ui/sheets.js';
 
@@ -64,8 +64,28 @@ function notesInner(t){const n=NOTES[t];
   return `${n.length?`<ul class="notelist">${n.map(l=>`<li>${ICON('pencil')}<span>${esc(l)}</span></li>`).join('')}</ul>`:'<p class="quiet">No notes yet. A note shows wherever an action on this device asks you to confirm.</p>'}
     <div class="acts" data-notes-acts><button class="pill" data-notes-edit>${ICON('pencil')}${n.length?'Edit notes':'Add a note'}</button></div>
     <div data-notes-editor hidden><textarea class="field notesed" rows="4" aria-label="Notes, one per line" spellcheck="true">${esc(n.join('\n'))}</textarea><p class="p2">One note per line, at most ${MAX_NOTES}. Only you see them.</p><div class="acts"><button class="btn primary" data-notes-save>Save</button><button class="btn" data-notes-cancel>Cancel</button></div></div>`}
-/* a page about two devices names whose notes each block holds */
-const notesBlock=(t,whose)=>!isOwner()||!t?'':`<h3 class="roomhead" style="font-size:17px">${whose?'Notes on the '+esc(whose):'Notes'}</h3><div class="notes" data-notes="${esc(t)}">${notesInner(t)}</div>`;
+/* a page about two devices names whose notes each block holds. The owner's sharing of the device comes with them */
+const notesBlock=(t,whose)=>!isOwner()||!t?'':`<h3 class="roomhead" style="font-size:17px">${whose?'Notes on the '+esc(whose):'Notes'}</h3><div class="notes" data-notes="${esc(t)}">${notesInner(t)}</div>${shareBlock(t,whose)}`;
+
+/* ---------- sharing: how far family members and wall displays may use a device. Only the owner chooses, here or on the Sharing page; the hub enforces it ---------- */
+const SHARE_SAYS={hidden:'Only you see it.',see:'Family and wall displays see it and how it is, and can’t change it.',control:'Family and wall displays see it and can use it. Anything that needs your passkey stays yours.'};
+const SHARE_DONE={hidden:'Hidden from family and displays.',see:'Family and displays can see it.',control:'Family and displays can use it.'};
+const shareWord=v=>(SHARE_LEVELS.find(([k])=>k===v)||[v,v])[1];
+function shareSays(t){const d=DEVINFO[t]||{};return (SHARE_SAYS[d.sharing]||'')+(d.sharing&&d.sharing===d.sharing_default?' That is the default for this kind of device.':'')}
+/* the three levels as one control; with says, the line under it that says what the level means */
+function shareInner(t,says){const d=DEVINFO[t];if(!d||!d.sharing)return '';
+  return `<div class="segc" role="group" aria-label="Sharing of ${esc(nameOf(t))}">${SHARE_LEVELS.map(([v,l])=>`<button data-share="${v}" aria-pressed="${v===d.sharing}">${l}</button>`).join('')}</div>${says?`<p class="p2" data-share-says>${esc(shareSays(t))}</p>`:''}`}
+const shareBlock=(t,whose)=>!isOwner()||!t||!DEVINFO[t]||!DEVINFO[t].sharing?'':`<h3 class="roomhead" style="font-size:17px">${whose?'Sharing of the '+esc(whose):'Shared with family and displays'}</h3><div class="share" data-share-of="${esc(t)}">${shareInner(t,true)}</div>`;
+/* under a device's name on the Sharing page: whether the owner changed it, and from what */
+function shareDefault(t){const d=DEVINFO[t]||{};return d.sharing===d.sharing_default?'Default':'Changed from '+shareWord(d.sharing_default).toLowerCase()}
+function wireShare(root){
+  $$('[data-share-of]',root).forEach(box=>{const t=box.dataset.shareOf;const btns=$$('[data-share]',box);
+    const paint=v=>btns.forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.share===v)));
+    btns.forEach(b=>b.onclick=async()=>{const d=DEVINFO[t];const lv=b.dataset.share;if(!d||d.sharing===lv)return;const was=d.sharing;
+      paint(lv);btns.forEach(x=>x.disabled=true);
+      try{await saveSharing(t,lv);toast(SHARE_DONE[lv]||'Saved.','ok')}catch(err){paint(was);toast(err.message,'fail')}
+      finally{btns.forEach(x=>x.disabled=false);const says=$('[data-share-says]',box);if(says)says.textContent=shareSays(t);const def=box.parentNode&&$('[data-share-default]',box.parentNode);if(def)def.textContent=shareDefault(t)}})});
+}
 function wireNotes(root){
   $$('[data-notes]',root).forEach(box=>{const t=box.dataset.notes;
     const paint=()=>{if(!box.isConnected)return;box.innerHTML=notesInner(t);wire()};
@@ -76,6 +96,7 @@ function wireNotes(root){
         if(lines.length>MAX_NOTES){toast('At most '+MAX_NOTES+' notes.','');return}if(lines.some(l=>l.length>MAX_NOTE)){toast('A note can be at most '+MAX_NOTE+' characters.','');return}
         b.disabled=true;try{await saveNotes(t,lines);toast('Notes saved.','ok');paint()}catch(err){b.disabled=false;toast(err.message,'fail')}}};
     if(NOTES[t]===undefined)loadNotes(t).then(paint);else wire()});
+  wireShare(root);
 }
 
 /* ---------- every device, by kind: the way to any device's page, including those Home does not show ---------- */
@@ -89,4 +110,4 @@ const cardsSheets={
   },
 };
 
-export {CARDS,GENERIC,cardOf,hasCard,cardSheet,iconOf,sentence,fieldName,readings,deviceWord,notesBlock,wireNotes,cardsSheets};
+export {CARDS,GENERIC,cardOf,hasCard,cardSheet,iconOf,sentence,fieldName,readings,deviceWord,notesBlock,wireNotes,shareInner,shareDefault,wireShare,cardsSheets};

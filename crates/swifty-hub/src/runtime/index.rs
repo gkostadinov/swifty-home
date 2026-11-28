@@ -1,5 +1,5 @@
-//! The device index: every device there is, by target, with what it is and who may
-//! see it. The registry finds the instance that carries a target here, so nothing
+//! The device index: every device there is, by target, with what it is and how far
+//! it is shared with everyone but the owner. The registry finds the instance that carries a target here, so nothing
 //! outside it needs to know which plugin that is.
 //!
 //! [`build`] makes it from the stored devices (the `devices` table, the authority on
@@ -15,6 +15,7 @@ use swifty_plugin_api::{Audience, CapKind, Capability, DeviceClass, DeviceDecl};
 
 use super::instance::{Instance, StoredDevice};
 use crate::policy::SCENE_FAVOURITES;
+use crate::sharing::Sharing;
 
 /// One device, as everything outside the registry sees it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -30,15 +31,28 @@ pub struct IndexedDevice {
     pub class: DeviceClass,
     pub name: String,
     pub capabilities: Vec<Capability>,
+    /// Who sees it: the family when it is shared at all, else the owner only.
     pub audience: Audience,
     /// Waiting for the owner's approval: listed, and inert until then.
     pub pending: bool,
+    /// How far the owner chose to share it, when the owner chose.
+    pub shared: Option<Sharing>,
 }
 
 impl IndexedDevice {
     /// Whether it has a capability of this kind.
     pub fn has(&self, cap: CapKind) -> bool {
         self.capabilities.iter().any(|capability| capability.kind() == cap)
+    }
+
+    /// How far it is shared with family members and wall displays: what the owner
+    /// chose, else its class's default. A device waiting for approval is shared
+    /// with nobody.
+    pub fn sharing(&self) -> Sharing {
+        if self.pending {
+            return Sharing::Hidden;
+        }
+        self.shared.unwrap_or_else(|| Sharing::default_for(self.class))
     }
 }
 
@@ -86,9 +100,15 @@ impl DeviceIndex {
         self.devices.values()
     }
 
-    /// Whether a family member may see this device.
+    /// Whether a family member or a wall display may see this device.
     pub fn family_may_see(&self, target: &str) -> bool {
-        self.get(target).is_some_and(|device| device.audience == Audience::Family)
+        self.get(target).is_some_and(|device| device.sharing() >= Sharing::See)
+    }
+
+    /// How far this device is shared with family members and wall displays. One the
+    /// index does not know is hidden.
+    pub fn sharing(&self, target: &str) -> Sharing {
+        self.get(target).map_or(Sharing::Hidden, IndexedDevice::sharing)
     }
 
     pub fn len(&self) -> usize {
@@ -150,7 +170,7 @@ pub fn build(instances: &[Arc<Instance>], devices: &[StoredDevice]) -> DeviceInd
             .find(|decl| decl.local_id == stored.local_id)
             .map(|decl| decl.capabilities.clone())
             .unwrap_or_default();
-        Some(IndexedDevice {
+        let mut device = IndexedDevice {
             target: stored.target.clone(),
             instance: stored.instance.clone(),
             plugin: instance.plugin.manifest().id,
@@ -158,14 +178,17 @@ pub fn build(instances: &[Arc<Instance>], devices: &[StoredDevice]) -> DeviceInd
             class: stored.class,
             name: stored.name.clone(),
             capabilities,
-            audience: stored.class.default_audience(),
+            audience: Audience::Owner,
             pending: stored.pending,
-        })
+            shared: stored.sharing,
+        };
+        device.audience = device.sharing().audience();
+        Some(device)
     }))
 }
 
 #[cfg(test)]
-pub(crate) use fixture::{legacy, legacy_seeded, DeviceEntry};
+pub(crate) use fixture::{legacy, legacy_seeded, with_sharing, DeviceEntry};
 
 /// Today's house for the hub's own unit tests, which cannot store devices: the
 /// twenty devices the mock plugin's legacy house has, each under an instance
@@ -305,6 +328,7 @@ pub(crate) mod fixture {
             capabilities,
             audience: class.default_audience(),
             pending,
+            shared: None,
         })
     }
 
@@ -316,6 +340,17 @@ pub(crate) mod fixture {
             device("proxmox", &machine.target, &format!("{} · VM {}", machine.name, machine.vmid), true)
         });
         DeviceIndex::new(listed.chain(pending))
+    }
+
+    /// The same index with the owner's choice of sharing for these devices.
+    pub fn with_sharing(index: &DeviceIndex, choices: &[(&str, Sharing)]) -> DeviceIndex {
+        DeviceIndex::new(index.all().cloned().map(|mut device| {
+            if let Some((_, level)) = choices.iter().find(|(target, _)| *target == device.target) {
+                device.shared = Some(*level);
+                device.audience = device.sharing().audience();
+            }
+            device
+        }))
     }
 
     /// The legacy house: every device in the list, its four VMs approved.
@@ -546,6 +581,7 @@ mod tests {
             attrs: json!({}),
             origin,
             pending,
+            sharing: None,
         }
     }
 
@@ -601,5 +637,33 @@ mod tests {
         assert_eq!(waiting, &[Capability::Power, Capability::Color], "what it will do once approved");
         assert_eq!(index.get("elsewhere"), None, "an instance that is not loaded");
         assert_eq!(index.len(), 5);
+    }
+
+    #[test]
+    fn the_owners_choice_overrides_the_class_default() {
+        let mut devices = vec![
+            stored("lamp", "one", "lamp", Origin::Config, false),
+            stored("porch", "one", "found-1", Origin::Adopted, false),
+            stored("hall", "one", "found-3", Origin::Adopted, false),
+            stored("waiting", "one", "found-2", Origin::Adopted, true),
+        ];
+        devices[1].sharing = Some(Sharing::See);
+        devices[2].sharing = Some(Sharing::Hidden);
+        devices[3].sharing = Some(Sharing::Control);
+        let index = build(&[loaded("one", &devices)], &devices);
+
+        let lamp = index.get("lamp").unwrap();
+        assert_eq!((lamp.shared, lamp.sharing(), lamp.audience), (None, Sharing::Control, Audience::Family));
+        let porch = index.get("porch").unwrap();
+        assert_eq!(
+            (porch.shared, porch.sharing(), porch.audience),
+            (Some(Sharing::See), Sharing::See, Audience::Family)
+        );
+        let hall = index.get("hall").unwrap();
+        assert_eq!((hall.sharing(), hall.audience), (Sharing::Hidden, Audience::Owner), "a light the owner hid");
+        assert!(index.family_may_see("porch") && !index.family_may_see("hall"));
+        assert_eq!(index.sharing("waiting"), Sharing::Hidden, "nothing waiting for approval is shared");
+        assert!(!index.family_may_see("waiting"));
+        assert_eq!(index.sharing("ghost"), Sharing::Hidden, "nor anything the index does not know");
     }
 }

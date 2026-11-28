@@ -34,6 +34,19 @@ and, just as plainly, what does not. To report a problem, see
   They may use lights, music, the TV, the pets and see the camera. Everything else
   is owner-only, and a new kind of action starts out owner-only until it is
   deliberately opened to family. Family are not shown what they cannot use.
+- **Sharing, device by device.** The owner can change that per device, under
+  **More → Sharing** or on the device's page: *hidden* (not listed, not read),
+  *see* (listed and read, nothing runs) or *control* (its actions run too). Family
+  members and wall displays share one setting, because a display acts as family and
+  anyone in front of it can use what it can. *Control* never reaches an action that
+  needs a passkey step-up, nor one a plugin added: those stay the owner's whatever is
+  shared, and a display never runs a tier 3 action at all. A tier 2 action still needs
+  its confirmation. Without a choice, each device keeps its class's default above, so
+  nothing changes until the owner shares something. The device list, the state, the
+  catalog, events, Swifty's offers and every action route read the level from the
+  same device index, so they cannot disagree; a house-wide action (a room, a scene,
+  all lights) from family skips a device that is not shared with *control*. Each
+  change is audited as `device.sharing`, and only the owner can make it.
 - **Sessions** live on the server, behind an opaque random id stored hashed, in a
   `__Host-` cookie that is `HttpOnly`, `Secure` and `SameSite=Strict`. A session
   lasts at most 8 hours and locks after 30 idle minutes (configurable, never longer).
@@ -56,7 +69,7 @@ gets a bearer token instead, with these limits:
   so a leaked one is easy to recognise.
 - **A display is family, of its own.** Each acts as its own family-role person,
   never as the owner and never as a real family member, so it sees and does only
-  what family may. It reaches only the routes that read the house and run actions;
+  what family may, including what the owner shares with the family. It reaches only the routes that read the house and run actions;
   people, passkeys, displays, sessions, settings, the audit log and the event stream
   are refused (`403 display_not_allowed`, audited).
 - **Never tier 3.** A display cannot run a critical action, whoever it acts as. It
@@ -187,7 +200,7 @@ Who and what Swifty Home defends against, and where it relies on you:
 | --- | --- | --- |
 | Someone on the internet | The hub listens on loopback only; the proxy terminates TLS; passkeys cannot be phished or guessed; sign-ins are capped | Keep `listen` on `127.0.0.1`, keep the proxy and the system updated, rate-limit `/api/v1/auth/` |
 | Someone on your home network | Same, plus the `Origin` check and `__Host-` cookies. Found devices are only ever reached at addresses the hub found itself | Treat the LAN as shared: many devices (Hue, Plex, WiZ, Tuya, Moonraker) speak plain HTTP or UDP on it, as they always do. Use `https` in a device URL where the device offers it |
-| A family member, or a stolen phone of one | Roles: family see and do only the family list. Critical actions need the owner's passkey | Revoke a lost passkey from **Passkeys**; it ends that person's sessions |
+| A family member, or a stolen phone of one | Roles: family see and do only the family list and what the owner shares with *control*. Critical actions need the owner's passkey | Revoke a lost passkey from **Passkeys**; it ends that person's sessions |
 | A stolen wall display, or its token | It is family of its own: it reaches only reading the house and running family actions, never a critical one, and cannot see or change people, passkeys or settings | Revoke it under **Passkeys → Wall displays**. Put the display on a network you trust; it holds its token in its own storage |
 | A stolen unlocked owner phone | Sessions lock after 30 idle minutes and end after 8 hours. Critical actions still need the passkey again, with user verification | Revoke it from another passkey, ideally your recovery one |
 | The speech link | The voice route refuses a speech service that is not on loopback, before any audio or token is sent | **The speech link is plain HTTP.** Keep the speech service on the hub's machine, or reach it through a tunnel (SSH, WireGuard) that ends on loopback. A forwarder on loopback still carries the audio and token off the machine in the clear, so the tunnel must encrypt |

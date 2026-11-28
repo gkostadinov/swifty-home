@@ -12,6 +12,16 @@ this is that hub, rebuilt around plugins and made ready for any house.
 
 ### Added
 
+- **Sharing, device by device.** The owner chooses what family members and wall
+  displays may use, per device: hidden, see or control, under **More → Sharing** or on
+  the device's page (`PUT /api/v1/devices/{target}/sharing`; the owner's
+  `GET /api/v1/devices` lists `sharing` and `sharing_default`). Sockets and air
+  conditioners shared with control show up on a paired display with their controls.
+  Control never reaches an action that needs a passkey step-up or one a plugin added.
+  Without a choice every device keeps its class's default, so nothing changes until the
+  owner shares something. The site file carries it as `sharing` under `[[device]]`,
+  `swifty device list` shows it, and each change is audited as `device.sharing`.
+  Database version 7 adds the `device_sharing` table and nothing else. API 1.2.
 - **Machines on Home.** The `glimdock` plugin takes an optional `nodes` list: each
   machine a collector reports for (its own, remote collectors, agents such as a router
   or a UPS) becomes a read-only device, read with `?node=<id>`. Home shows each with

@@ -398,6 +398,7 @@ mod tests {
             capabilities: vec![Capability::Power],
             audience: Audience::Owner,
             pending: false,
+            shared: None,
         }
     }
 

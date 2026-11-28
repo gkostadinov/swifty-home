@@ -5,7 +5,7 @@ Swifty Home keeps what it knows in four places, each for its own kind of thing:
 | Place | Holds | Written by |
 | --- | --- | --- |
 | `swifty.toml` (`/etc/swifty-home/swifty.toml`) | what the hub needs before it can open its database, and your policy: live or dry-run, the address, limits, network guards, paths | `swifty init`, `swifty go-live`/`go-dry`, or you, by hand |
-| the database (`/var/lib/swifty-home/home.db`) | everything you arrange in the app: integrations and their settings, devices, rooms, scenes, names, notes, people, passkeys, sessions, the audit log, Swifty's memory | the hub and the `swifty` command, each change audited |
+| the database (`/var/lib/swifty-home/home.db`) | everything you arrange in the app: integrations and their settings, devices, rooms, scenes, names, notes, sharing, people, passkeys, sessions, the audit log, Swifty's memory | the hub and the `swifty` command, each change audited |
 | the secret store (`/var/lib/swifty-home/secrets/`) | the integrations' credentials: one file per value, readable by the hub's user only | the setup of an integration, or `swifty plugin secret set` |
 | key files named in `swifty.toml` | the audit key, the speech token, the assistant key | `swifty init`, `swifty speech set-token`, `swifty assistant set-key` |
 
@@ -105,7 +105,8 @@ set, never its value. A running hub reads these keys when it starts, so restart 
 ## The site file
 
 Everything that describes one house (integrations and their settings, device
-names, notes, scene levels) can be written out as one TOML file, kept in a private
+names, notes, what each device shares with family and wall displays, scene levels)
+can be written out as one TOML file, kept in a private
 repository, and applied again. It never contains a secret.
 
 ```sh
@@ -115,8 +116,10 @@ sudo swifty config import site.toml
 
 `import` checks every integration with its plugin first and refuses a plugin this
 build does not have. An integration it changes is connected anew by a running hub within
-a second or two. `--prune` also removes the integrations, names and notes the file does
-not list; it never removes scenes. A `[hub]` table in the file is only compared with
+a second or two. A device's `sharing` (`hidden`, `see` or `control`) sits under its
+`[[device]]`, beside its name and notes. `--prune` also removes the integrations, names
+and notes the file does not list, and puts a device whose sharing it does not list back
+to its class's default; it never removes scenes. A `[hub]` table in the file is only compared with
 `swifty.toml`, never written: `import` says where they differ.
 
 ## Every `swifty` command

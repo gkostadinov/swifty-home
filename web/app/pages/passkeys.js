@@ -4,7 +4,7 @@ import {PASSKEYS,DISPLAYS,loadPasskeys,loadDisplays} from '../core/store.js';
 import {toast} from '../ui/toast.js';
 import {A,ACT} from '../core/catalog.js';
 import {armGuard} from '../core/guards.js';
-import {SHEET,openSheet,fmtDay,fmtWhen} from '../ui/sheets.js';
+import {SHEET,openSheet,fmtDay,fmtWhen,row} from '../ui/sheets.js';
 import {copyText} from '../console/rfb.js';
 
 /* wall displays: a screen that cannot hold a passkey gets its own token, by a code the owner makes with display.pair (it asks for the passkey). It acts as a family member and never runs anything that needs a passkey. Revoking takes the token away at once */
@@ -14,7 +14,8 @@ function displaysHtml(){
       <div class="rows" id="dp-rows">${live().map(d=>`<div class="rowi" data-dprow="${esc(d.id)}">${ICON('tablet')}<div class="t"><b>${esc(d.name)}</b><small>paired ${esc(fmtDay(d.created_at))} · last seen ${d.last_used_at?esc(fmtWhen(d.last_used_at)):'never'}</small></div><button class="pill" data-revdisp="${esc(d.id)}">Revoke</button></div>`).join('')||'<p class="quiet">No display is paired.</p>'}</div>
       <input class="field" id="dp-name" placeholder="A name for the display" aria-label="Display name" maxlength="64" autocomplete="off">
       <div class="acts" id="dp-acts"><button class="btn" id="dp-pair">${ICON('plus')}Pair a display</button></div><div id="dp-out"></div>
-      <p class="p2">A display acts as a family member and never runs anything that needs a passkey. The code works once, for ten minutes.</p>`}
+      <p class="p2">A display acts as a family member: it shows and uses what you share with the family, and never runs anything that needs a passkey. The code works once, for ten minutes.</p>
+      <div class="rows">${row('wall','Sharing','Choose what displays and family can use',null,'data-open="sharing"')}</div>`}
 function mountDisplays(root,again){
   loadDisplays().then(()=>{const ids=live().map(d=>d.id).join();if(ids!==$$('[data-dprow]',root).map(x=>x.dataset.dprow).join())again()}).catch(()=>{});
   $$('[data-revdisp]',root).forEach(b=>b.onclick=async()=>{if(!b.dataset.armed){b.dataset.armed='1';b.textContent='Tap again to revoke';setTimeout(()=>{if(b.isConnected){delete b.dataset.armed;b.textContent='Revoke'}},4000);return}
